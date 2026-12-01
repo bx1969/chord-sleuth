@@ -90,7 +90,10 @@ body.drag::after{content:"Drop the song anywhere";position:fixed;inset:12px;bord
 .saved{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.saved:empty{display:none}
 .saved button{min-height:44px;max-width:100%;padding:6px 12px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:500 14px Inter,sans-serif;cursor:pointer;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .vid{display:none;aspect-ratio:16/9;width:100%;border-radius:14px;overflow:hidden;background:#000;box-shadow:0 18px 50px rgba(0,0,0,.45)}
-.vid iframe,.vid>div{width:100%;height:100%;display:block;border:0}
+.vid{position:relative}.proc{position:absolute;inset:0;display:grid;place-items:center;text-align:center;background:rgba(18,12,29,.94);color:#fff;padding:20px}.proc[hidden]{display:none}
+.proc p{font:700 clamp(20px,3vw,28px)/1.2 "Big Shoulders Display",sans-serif;margin:0 0 14px;font-variant-numeric:tabular-nums}
+.pb{width:min(360px,70vw);height:10px;border-radius:5px;background:rgba(255,255,255,.15);overflow:hidden;margin:0 auto 18px}.pb i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+.vid iframe,#ytv{width:100%;height:100%;display:block;border:0}
 .stage.yt .vid{display:block}.stage.yt .wheel{display:none}
 .stage.yt .grid{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
 .stage.yt .big{font-size:clamp(72px,11vw,150px)}
@@ -124,7 +127,7 @@ body.drag::after{content:"Drop the song anywhere";position:fixed;inset:12px;bord
 
 <section class="band stage" id="stage"><div class="wrap">
   <div class="grid">
-    <div class="vid"><div id="ytv"></div></div>
+    <div class="vid"><div id="ytv"></div><div class="proc" id="proc" hidden><div><p id="ptxt">Processing the song…</p><div class="pb"><i id="pbar"></i></div><button class="btn" id="pcancel" type="button">Cancel</button></div></div></div>
     <div>
       <div class="lab" id="nowlab">Now</div>
       <div class="big nc" id="chord">–</div>
@@ -132,7 +135,7 @@ body.drag::after{content:"Drop the song anywhere";position:fixed;inset:12px;bord
       <div class="lab" style="margin-top:14px">Next <span id="next"></span></div>
       <div id="findbox">
         <button class="btn pri" id="find" type="button">Find the chords</button>
-        <p class="find">First time with this video: click, choose <b>This tab</b> and keep <b>Also share tab audio</b> on. The video plays from the start while it listens. After that the chords are saved, so replays just play.</p>
+        <p class="find">Click, then choose <b>This tab</b> and keep <b>Also share tab audio</b> on. The song is processed silently at double speed (about half its length), then the chords and playback are ready. Results are saved, so next time it opens instantly.</p>
       </div>
     </div>
     <div class="wheel"><svg id="wheel" viewBox="-12 -12 324 324" role="img" aria-label="Notes heard right now"></svg></div>
@@ -163,40 +166,57 @@ body.drag::after{content:"Drop the song anywhere";position:fixed;inset:12px;bord
 
 <footer class="band"><div class="wrap">
   <p>How it works: the sound is split into short overlapping slices, each slice's spectrum is folded into the 12 notes of the scale, and every slice is matched against major, minor, 7th, maj7, m7, dim and sus chord shapes. The bass notes help pick the root, and a smoothing pass keeps chords from flickering.</p>
-  <p>YouTube: the page can't download a video's audio, so the first play-through listens to this tab (you approve that once per video). The result is saved in this browser, so every later replay shows the chords in sync. Skipped parts show as N.C.; play them during the first listen to fill them in.</p>
+  <p>YouTube: a web page can't download a video's audio, so processing plays the video silently at double speed and listens to this tab (you approve that once per video). The chords are saved in this browser, so the next time you load that video they're ready instantly.</p>
   <p>It's a good first draft, not a transcription: busy mixes, heavy distortion and songs not tuned to A440 can confuse it. If chords change too often, slide “Fewer changes” right; for simpler guitar chords, tick “Major / minor only”.</p>
 </div></footer>
 <audio id="au" preload="auto"></audio>
 <script>
 {
 /*CORE*/
+const O=Object.assign({harm:1,comp:1,W:7,bias:2.5,ms:.75,bass:.1,hi:1}); // tuned on synthetic test songs
 const SHARP=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 const FLAT=['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
-const Q=[{s:'',iv:[0,4,7],b:0},{s:'m',iv:[0,3,7],b:0},{s:'7',iv:[0,4,7,10],b:-.035},{s:'m7',iv:[0,3,7,10],b:-.035},{s:'maj7',iv:[0,4,7,11],b:-.045},{s:'dim',iv:[0,3,6],b:-.07},{s:'sus4',iv:[0,5,7],b:-.06},{s:'sus2',iv:[0,2,7],b:-.07}];
+const Q=[{s:'',iv:[0,4,7],b:0},{s:'m',iv:[0,3,7],b:0},{s:'7',iv:[0,4,7,10],b:-.05},{s:'m7',iv:[0,3,7,10],b:-.05},{s:'maj7',iv:[0,4,7,11],b:-.06},{s:'dim',iv:[0,3,6],b:-.09},{s:'sus4',iv:[0,5,7],b:-.08},{s:'sus2',iv:[0,2,7],b:-.09}];
 const NS=Q.length*12; // index of "no chord" state
+// each note also rings at its overtones: octave, 12th (a fifth up), 2 octaves, 17th (a major third up)
+const NOTEP=new Float32Array(12);(O.harm?[[0,1],[0,.5],[7,.3],[0,.2],[4,.1]]:[[0,1]]).forEach(([p,w])=>NOTEP[p]+=w);
 const TPL=[];
-for(let q=0;q<Q.length;q++)for(let r=0;r<12;r++){const t=new Float32Array(12);Q[q].iv.forEach((iv,i)=>t[(r+iv)%12]=i===2&&iv===7?.9:1);let n=0;for(const v of t)n+=v*v;TPL.push({t,n:Math.sqrt(n),q,r})}
+for(let q=0;q<Q.length;q++)for(let r=0;r<12;r++){const t=new Float32Array(12);
+  Q[q].iv.forEach(iv=>{for(let p=0;p<12;p++)t[(r+iv+p)%12]+=NOTEP[p]});
+  let n=0;for(const v of t)n+=v*v;TPL.push({t,n:Math.sqrt(n),q,r})}
 
 function fft(re,im){const n=re.length;
   for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
   for(let len=2;len<=n;len<<=1){const a=-2*Math.PI/len,wr=Math.cos(a),wi=Math.sin(a),h=len>>1;
     for(let i=0;i<n;i+=len){let cr=1,ci=0;for(let k=0;k<h;k++){const p=i+k,q=p+h,tr=re[q]*cr-im[q]*ci,ti=re[q]*ci+im[q]*cr;re[q]=re[p]-tr;im[q]=im[p]-ti;re[p]+=tr;im[p]+=ti;const t=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=t}}}}
 
+// spectrum bins -> 36 bins per octave (thirds of a semitone), so tuning can be measured afterwards
 function makeMap(N,SR){const k=[],pc=[],w=[],bass=[];
-  for(let i=1;i<N/2;i++){const f=i*SR/N;if(f<52||f>2100)continue;const m=69+12*Math.log2(f/440),r=Math.round(m),d=m-r,c=Math.cos(Math.PI*d);
-    k.push(i);pc.push(((r%12)+12)%12);w.push(c*c);bass.push(f<260?1:0)}
+  for(let i=1;i<N/2;i++){const f=i*SR/N;if(f<52||f>2100)continue;const x=3*(69+12*Math.log2(f/440)),r=Math.round(x),c=Math.cos(Math.PI*(x-r));
+    k.push(i);pc.push(((r%36)+36)%36);w.push(c*c*(O.hi&&f>1000?1000/f:1));bass.push(f<260?1:0)}
   return{k,pc,w,bass}}
-
-// mag: magnitude for bin i via getter; returns [chroma(12), bass(12), energy]
-function chromaFrom(mag,map){const c=new Float32Array(12),b=new Float32Array(12);
+function chromaFrom(mag,map){const c=new Float32Array(36),b=new Float32Array(36);
   for(let j=0;j<map.k.length;j++){const v=Math.sqrt(mag(map.k[j]))*map.w[j];c[map.pc[j]]+=v;if(map.bass[j])b[map.pc[j]]+=v}
   let e=0;for(const v of c)e+=v;return[c,b,e]}
 
+// how far (in semitones) the recording sits from A440
+function tuning(tot36){let x=0,y=0;for(let k=0;k<36;k++){const a=2*Math.PI*k/3;x+=tot36[k]*Math.cos(a);y+=tot36[k]*Math.sin(a)}return Math.atan2(y,x)/(2*Math.PI)}
+function fold(c36,tau,out){for(let p=0;p<12;p++){let s=0;for(let d=-2;d<=2;d++){const k=3*p+d,dl=Math.abs(d/3-tau);if(dl<.67)s+=c36[((k%36)+36)%36]*(1-dl*1.5)}out[p]=Math.max(0,s)}return out}
+function compress(c){let m=0;for(const v of c)m=Math.max(m,v);if(m>0)for(let i=0;i<c.length;i++)c[i]=Math.log(1+10*c[i]/m);return c}
+function medf(a,T,W){const h=W>>1,o=new Float32Array(a.length),buf=[];
+  for(let j=0;j<12;j++)for(let t=0;t<T;t++){buf.length=0;for(let u=Math.max(0,t-h);u<=Math.min(T-1,t+h);u++)buf.push(a[u*12+j]);buf.sort((x,y)=>x-y);o[t*12+j]=buf[buf.length>>1]}return o}
+
+// 36-bin frames -> tuned, compressed, smoothed 12-bin frames ready for decoding
+function finalizeFrames(c36,b36,T,W){const tot=new Float32Array(36);for(let t=0;t<T;t++)for(let k=0;k<36;k++)tot[k]+=c36[t*36+k];
+  const tau=tuning(tot),c=new Float32Array(T*12),b=new Float32Array(T*12),tc=new Float32Array(12),tb=new Float32Array(12);
+  for(let t=0;t<T;t++){fold(c36.subarray(t*36,t*36+36),tau,tc);fold(b36.subarray(t*36,t*36+36),tau,tb);c.set(O.comp?compress(tc):tc,t*12);b.set(tb,t*12)}
+  W=O.W;return{c:W>1?medf(c,T,W):c,b:W>1?medf(b,T,W):b,tau}}
+
 function scores(c,b,low,triads,out){let mean=0;for(const v of c)mean+=v/12;
-  const x=new Float32Array(12);let nx=0,mb=0;for(let i=0;i<12;i++){x[i]=Math.max(0,c[i]-.3*mean);nx+=x[i]*x[i];if(b[i]>mb)mb=b[i]}
+  const x=new Float32Array(12);let nx=0,mb=0;for(let i=0;i<12;i++){x[i]=Math.max(0,c[i]-O.ms*mean);nx+=x[i]*x[i];if(b[i]>mb)mb=b[i]}
   nx=Math.sqrt(nx)||1;
   for(let s=0;s<NS;s++){const T=TPL[s];if(triads&&T.q>1){out[s]=-9;continue}
-    let d=0;for(let i=0;i<12;i++)d+=x[i]*T.t[i];out[s]=d/(nx*T.n)+Q[T.q].b+(mb?.12*b[T.r]/mb:0)}
+    let d=0;for(let i=0;i<12;i++)d+=x[i]*T.t[i];out[s]=d/(nx*T.n)+Q[T.q].b*O.bias+(mb?O.bass*b[T.r]/mb:0)}
   out[NS]=low?1.2:-.2;return out}
 
 function decode(F,triads,smooth){const T=F.T,S=NS+1,P=.05+smooth*.7,sc=new Float32Array(S);
@@ -210,7 +230,6 @@ function decode(F,triads,smooth){const T=F.T,S=NS+1,P=.05+smooth*.7,sc=new Float
   const ft=F.ft;let segs=[];
   for(let t=0;t<T;t++){if(!segs.length||segs[segs.length-1].st!==path[t])segs.push({s:segs.length?ft(t):0,e:0,st:path[t]})}
   for(let i=0;i<segs.length;i++)segs[i].e=i+1<segs.length?segs[i+1].s:F.dur;
-  // merge slivers into their neighbour, then join repeats
   let out=[];for(const g of segs){if(out.length&&g.e-g.s<.35){out[out.length-1].e=g.e;continue}out.push({...g})}
   if(out.length>1&&out[0].e-out[0].s<.35){out[1].s=0;out.shift()}
   segs=[];for(const g of out){const l=segs[segs.length-1];if(l&&l.st===g.st)l.e=g.e;else segs.push(g)}
@@ -221,6 +240,7 @@ function corr(a,b){const n=12,ma=a.reduce((x,y)=>x+y)/n,mb=b.reduce((x,y)=>x+y)/
 function findKey(F){const tot=new Float32Array(12);for(let t=0;t<F.T;t++)for(let i=0;i<12;i++)tot[i]+=F.c[t*12+i];
   let best={v:-9};for(let r=0;r<12;r++)for(const[m,P]of[[0,MAJ],[1,MIN]]){const rot=P.map((_,i)=>P[(i-r+12)%12]),v=corr(tot,rot);if(v>best.v)best={v,r,m}}return best}
 /*END*/
+
 
 const $=id=>document.getElementById(id);
 const au=$('au'),msg=$('msg'),bar=$('bar'),stage=$('stage');
@@ -307,11 +327,12 @@ async function analyze(buf){const SR=11025,N=8192,H=1024,len=Math.max(N,Math.cei
   const oc=new OfflineAudioContext(1,len,SR),s=oc.createBufferSource();s.buffer=buf;s.connect(oc.destination);s.start();
   const x=(await oc.startRendering()).getChannelData(0),map=makeMap(N,SR),T=Math.max(1,Math.floor((x.length-N)/H)+1);
   const win=new Float32Array(N);for(let i=0;i<N;i++)win[i]=.5-.5*Math.cos(2*Math.PI*i/N);
-  const c=new Float32Array(T*12),b=new Float32Array(T*12),e=new Float32Array(T),re=new Float64Array(N),im=new Float64Array(N);
+  const c=new Float32Array(T*36),b=new Float32Array(T*36),e=new Float32Array(T),re=new Float64Array(N),im=new Float64Array(N);
   for(let t=0;t<T;t++){const o=t*H;for(let i=0;i<N;i++){re[i]=(x[o+i]||0)*win[i];im[i]=0}fft(re,im);
-    const[cc,bb,ee]=chromaFrom(i=>Math.hypot(re[i],im[i]),map);c.set(cc,t*12);b.set(bb,t*12);e[t]=ee;
+    const[cc,bb,ee]=chromaFrom(i=>Math.hypot(re[i],im[i]),map);c.set(cc,t*36);b.set(bb,t*36);e[t]=ee;
     if(t%60===0){say('Listening for chords… '+Math.round(t/T*100)+'%',t/T);await new Promise(r=>setTimeout(r))}}
-  finish(mkF(c,b,e,T,buf.duration,t=>Math.max(0,(t*H+N/2+H)/SR),t=>Math.round((t*SR-N/2)/H)));
+  say('Working out the chords…',1);await new Promise(r=>setTimeout(r));const fr=finalizeFrames(c,b,T,7);
+  finish(mkF(fr.c,fr.b,e,T,buf.duration,t=>Math.max(0,(t*H+N/2+H)/SR),t=>Math.round((t*SR-N/2)/H)));
   say(`Found ${segs.filter(g=>g.st!==NS).length} chord changes in ${fmt(buf.duration)}. Press play to follow along.`)}
 function mkF(c,b,e,T,dur,ft,fi){const sorted=[...e].sort((a,b)=>a-b);return{c,b,e,T,dur,ft,fi,thr:sorted[Math.floor(T*.6)]*.08}}
 
@@ -347,30 +368,31 @@ function stopLive(analyse){if(!live)return;const L=live;live=null;cancelAnimatio
   if(L.rec&&L.rec.state!=='inactive'&&analyse!==false){L.rec.onstop=()=>{L.stream.getTracks().forEach(t=>t.stop());
       const blob=new Blob(L.chunks,{type:L.rec.mimeType||'audio/webm'});if(blob.size>2000)loadBlob(blob,'the recording').then(ok=>{if(ok){srcNote='Recorded through your microphone.';$('src').textContent=srcNote}});else say('Recording was empty.')};L.rec.stop()}
   else{if(L.rec&&L.rec.state!=='inactive')L.rec.stop();L.stream.getTracks().forEach(t=>t.stop())}}
-function bestOf(ema,emb,low,sc){scores(ema,emb,low,$('triads').checked,sc);let best=0;for(let s=1;s<sc.length;s++)if(sc[s]>sc[best])best=s;return best}
+const L12={c:new Float32Array(12),b:new Float32Array(12)};
+function bestOf(ema,emb,low,sc,tot){const tau=tuning(tot);fold(ema,tau,L12.c);fold(emb,tau,L12.b);compress(L12.c);scores(L12.c,L12.b,low,$('triads').checked,sc);let best=0;for(let s=1;s<sc.length;s++)if(sc[s]>sc[best])best=s;return best}
 async function startMic(){toAudioMode();au.pause();
   if(inFrame){say('This viewer blocks the microphone. Open the GitHub version of Chord Finder for that, or upload the song.');return}
   let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}})}
   catch(err){say('The microphone wasn’t allowed. Check the mic permission next to the address bar and try again.');return}
   const ctx=AC();await ctx.resume();const an=ctx.createAnalyser();an.fftSize=16384;an.smoothingTimeConstant=0;ctx.createMediaStreamSource(stream).connect(an);
   let rec=null,chunks=[];try{rec=new MediaRecorder(stream);rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};rec.start(1000)}catch(e){rec=null}
-  const map=makeMap(an.fftSize,ctx.sampleRate),db=new Float32Array(an.frequencyBinCount),ema=new Float32Array(12),emb=new Float32Array(12),sc=new Float32Array(NS+1),t0=performance.now();
+  const map=makeMap(an.fftSize,ctx.sampleRate),db=new Float32Array(an.frequencyBinCount),ema=new Float32Array(36),emb=new Float32Array(36),tot=new Float32Array(36),sc=new Float32Array(NS+1),t0=performance.now();
   F=null;segs=[];key=null;trans=0;srcNote='Live: heard through your microphone.';$('play').disabled=true;
   live={stream,rec,chunks,raf:0,t:0,cand:-1,n:0,cur:-1,peak:1e-6};$('mic').textContent='Stop';$('nowlab').textContent='Hearing';render();
   say('Listening… play the song near your device. Click Stop for a full chart.');
   const loop=()=>{if(!live)return;an.getFloatFrequencyData(db);const[c,b,e]=chromaFrom(i=>10**(db[i]/20),map);
-    for(let i=0;i<12;i++){ema[i]=ema[i]*.8+c[i]*.2;emb[i]=emb[i]*.8+b[i]*.2}live.peak=Math.max(live.peak*.999,e);
-    const best=bestOf(ema,emb,e<live.peak*.06,sc);live.t=(performance.now()-t0)/1000;
+    for(let i=0;i<36;i++){ema[i]=ema[i]*.8+c[i]*.2;emb[i]=emb[i]*.8+b[i]*.2;tot[i]+=c[i]}live.peak=Math.max(live.peak*.999,e);
+    const best=bestOf(ema,emb,e<live.peak*.06,sc,tot);live.t=(performance.now()-t0)/1000;
     if(best===live.cand)live.n++;else{live.cand=best;live.n=0}
     const need=8+Math.round(+$('smooth').value*24);
     if(live.n===need&&best!==live.cur){live.cur=best;const now=Math.max(0,live.t-need/60);if(segs.length)segs[segs.length-1].e=now;segs.push({s:now,e:live.t,st:best});render()}
     if(segs.length)segs[segs.length-1].e=live.t;
-    show(live.cur<0?null:live.cur,null);wheel(ema,live.cur<0?null:live.cur);$('time').textContent=fmt(live.t);
+    show(live.cur<0?null:live.cur,null);wheel(L12.c,live.cur<0?null:live.cur);$('time').textContent=fmt(live.t);
     live.raf=requestAnimationFrame(loop)};loop()}
 $('mic').addEventListener('click',()=>{if(live){stopLive();say('Analysing the recording…');return}startMic()});
 
 // ---------- YouTube ----------
-const HOP=.1,LAG=.25,STORE='cf:';
+const HOP=.1,STORE='cf:';
 const f2b=a=>{const u=new Uint8Array(a.buffer,a.byteOffset,a.byteLength);let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode.apply(null,u.subarray(i,i+8192));return btoa(s)};
 const b2f=s=>{const r=atob(s),u=new Uint8Array(r.length);for(let i=0;i<r.length;i++)u[i]=r.charCodeAt(i);return new Float32Array(u.buffer)};
 const ls={get:k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}},del:k=>{try{localStorage.removeItem(k)}catch(e){}}};
@@ -385,7 +407,7 @@ function renderSaved(){const idx=ls.get(STORE+'index')||[];
   $('saved').innerHTML=idx.length?idx.map(x=>`<button type="button" data-v="${esc(x.id)}" title="${esc(x.title)}">♪ ${esc(x.title||x.id)}</button>`).join(''):''}
 $('saved').addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(b){$('yurl').value='https://www.youtube.com/watch?v='+b.dataset.v;loadVideo(b.dataset.v)}});
 
-function save(id,title){const rec={id,title,dur:F.dur,T:F.T,c:f2b(F.c),b:f2b(F.b),e:f2b(F.e)};
+function save(id,title){const rec={v:2,id,title,dur:F.dur,T:F.T,c:f2b(F.c),b:f2b(F.b),e:f2b(F.e)};
   let idx=(ls.get(STORE+'index')||[]).filter(x=>x.id!==id);idx.unshift({id,title});
   while(!ls.set(STORE+id,rec)&&idx.length>1){const old=idx.pop();ls.del(STORE+old.id)}
   ls.set(STORE+'index',idx.slice(0,30));renderSaved()}
@@ -395,7 +417,7 @@ function apiReady(){if(window.YT&&window.YT.Player)return Promise.resolve();
   return ytReady}
 
 async function loadVideo(id){if(inFrame){$('ywarn').hidden=false;say('YouTube can’t play inside this viewer. Open the GitHub version.');return}
-  stopLive(false);if(cap)endCapture(false);au.pause();mode='yt';vid=id;stage.classList.add('yt');
+  stopLive(false);if(cap)endCapture(false);proc(false);au.pause();mode='yt';vid=id;stage.classList.add('yt');
   F=null;segs=[];key=null;trans=0;srcNote='';$('play').disabled=true;render();say('Loading the video…');
   try{await apiReady()}catch(e){say('Couldn’t reach YouTube. Check your connection and try again.');return}
   if(!yp){yp=new YT.Player('ytv',{videoId:id,playerVars:{playsinline:1,rel:0,modestbranding:1},events:{onReady:()=>prepare(id),onStateChange:onYT,onError:e=>say('YouTube says this video can’t be played here (error '+e.data+'). The owner may have turned off embedding; try another upload of the song.')}})}
@@ -403,47 +425,50 @@ async function loadVideo(id){if(inFrame){$('ywarn').hidden=false;say('YouTube ca
   stage.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth',block:'start'})}
 
 function prepare(id){if(id!==vid)return;const rec=ls.get(STORE+id);$('play').disabled=false;
-  if(rec&&rec.c){finish(ytF(b2f(rec.c),b2f(rec.b),b2f(rec.e),rec.T,rec.dur));srcNote='YouTube: '+(rec.title||id);$('src').textContent=srcNote;stage.classList.remove('need');
+  if(rec&&rec.c&&rec.v===2){finish(ytF(b2f(rec.c),b2f(rec.b),b2f(rec.e),rec.T,rec.dur));srcNote='YouTube: '+(rec.title||id);$('src').textContent=srcNote;stage.classList.remove('need');
     say('Chords loaded from your earlier listen. Press play and they’ll follow the video.')}
-  else{stage.classList.add('need');say('New video. Click “Find the chords” to have it listen once.')}}
+  else{stage.classList.add('need');say('New video. Click “Find the chords” to process it (about half the song’s length).')}}
 
-function onYT(e){if(e.data===1){setPlayIcon(true);if(!cap)tick()}else setPlayIcon(false);
+function onYT(e){if(e.data===1&&!cap){setPlayIcon(true);tick()}else setPlayIcon(false);
   if(e.data===0&&cap)endCapture(true)}
 
-async function startCapture(){if(!yp||!vid)return;if(cap){endCapture(true);return}
-  if(!navigator.mediaDevices||!navigator.mediaDevices.getDisplayMedia){say('This browser can’t listen to a tab. Use Chrome or Edge on a computer.');return}
-  say('Choose “This tab” in the pop-up and keep “Also share tab audio” on.');let stream;
-  try{stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:{suppressLocalAudioPlayback:false},preferCurrentTab:true,selfBrowserSurface:'include',systemAudio:'include'})}
-  catch(err){say(err&&err.name==='NotAllowedError'?'Sharing was cancelled. Click “Find the chords” again and pick This tab.':'This browser can’t listen to a tab. Use Chrome or Edge on a computer.');return}
+const proc=(on,txt,p)=>{$('proc').hidden=!on;if(txt!=null)$('ptxt').textContent=txt;if(p!=null)$('pbar').style.width=(p*100).toFixed(1)+'%'};
+async function startCapture(){if(!yp||!vid||cap)return;
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getDisplayMedia){say('This browser can’t process YouTube audio. Use Chrome or Edge on a computer, or upload the song.');return}
+  say('In the pop-up choose “This tab”, keep “Also share tab audio” on, then click Share.');let stream;
+  try{stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:{suppressLocalAudioPlayback:true},preferCurrentTab:true,selfBrowserSurface:'include',systemAudio:'include'})}
+  catch(err){say(err&&err.name==='NotAllowedError'?'Sharing was cancelled. Click “Find the chords” again and pick This tab.':'This browser can’t process YouTube audio. Use Chrome or Edge on a computer.');return}
   if(!stream.getAudioTracks().length){stream.getTracks().forEach(t=>t.stop());say('No sound was shared. Try again and keep “Also share tab audio” on.');return}
   const ctx=AC();await ctx.resume();const an=ctx.createAnalyser();an.fftSize=16384;an.smoothingTimeConstant=0;
   ctx.createMediaStreamSource(new MediaStream(stream.getAudioTracks())).connect(an);
   const dur=yp.getDuration()||600,T=Math.ceil(dur/HOP)+2;
-  cap={stream,an,map:makeMap(an.fftSize,ctx.sampleRate),db:new Float32Array(an.frequencyBinCount),dur,T,
-    c:new Float32Array(T*12),b:new Float32Array(T*12),e:new Float32Array(T),n:new Uint16Array(T),got:0,ema:new Float32Array(12),emb:new Float32Array(12),sc:new Float32Array(NS+1),peak:1e-6,raf:0,k:0};
+  let rate=1;try{rate=Math.max(1,...(yp.getAvailablePlaybackRates()||[1]).filter(r=>r<=2))}catch(e){}
+  cap={stream,an,map:makeMap(an.fftSize,ctx.sampleRate),db:new Float32Array(an.frequencyBinCount),dur,T,rate,
+    c:new Float32Array(T*36),b:new Float32Array(T*36),e:new Float32Array(T),n:new Uint16Array(T),got:0,raf:0,k:0};
   stream.getTracks().forEach(t=>t.addEventListener('ended',()=>{if(cap&&cap.stream===stream)endCapture(true)}));
-  $('find').textContent='Stop and save';$('nowlab').textContent='Hearing';segs=[];render();
-  yp.seekTo(0,true);yp.playVideo();
-  const loop=()=>{if(!cap)return;
-    if(yp.getPlayerState()===1){const C=cap;C.an.getFloatFrequencyData(C.db);const[c,b,e]=chromaFrom(i=>10**(C.db[i]/20),C.map);
-      const t=yp.getCurrentTime(),i=Math.round((t-LAG)/HOP);
-      if(i>=0&&i<C.T){if(!C.n[i])C.got++;C.n[i]++;for(let j=0;j<12;j++){C.c[i*12+j]+=c[j];C.b[i*12+j]+=b[j]}C.e[i]+=e}
-      for(let j=0;j<12;j++){C.ema[j]=C.ema[j]*.8+c[j]*.2;C.emb[j]=C.emb[j]*.8+b[j]*.2}C.peak=Math.max(C.peak*.999,e);
-      const best=bestOf(C.ema,C.emb,e<C.peak*.06,C.sc);show(best,null);wheel(C.ema,best);
-      $('time').textContent=fmt(t)+' / '+fmt(C.dur);
-      if(++C.k%20===0){const p=Math.min(1,C.got/(C.T-2));say('Listening… '+Math.round(p*100)+'% of the song heard. Let it play to the end.',p)}}
+  segs=[];F=null;key=null;render();show(null,null);$('play').disabled=true;stage.classList.remove('need');
+  proc(true,'Processing the song… 0%',0);say(`Processing at ${rate}× speed, about ${fmt(dur/rate)}. Chords and playback will be ready when it finishes.`);
+  yp.setPlaybackRate(rate);yp.seekTo(0,true);yp.playVideo();
+  const loop=()=>{if(!cap)return;const C=cap;
+    if(yp.getPlayerState()===1){C.an.getFloatFrequencyData(C.db);const[c,b,e]=chromaFrom(i=>10**(C.db[i]/20),C.map);
+      const t=yp.getCurrentTime(),i=Math.round((t-.25*C.rate)/HOP);
+      if(i>=0&&i<C.T){if(!C.n[i])C.got++;C.n[i]++;for(let j=0;j<36;j++){C.c[i*36+j]+=c[j];C.b[i*36+j]+=b[j]}C.e[i]+=e}
+      if(++C.k%10===0){const p=Math.min(1,t/C.dur);proc(true,'Processing the song… '+Math.round(p*100)+'%  ('+fmt(Math.max(0,(C.dur-t)/C.rate))+' left)',p);bar.style.display='none'}}
+    else if(yp.getPlayerState()===2)yp.playVideo();
     cap.raf=requestAnimationFrame(loop)};loop()}
 $('find').addEventListener('click',startCapture);
+$('pcancel').addEventListener('click',()=>endCapture(false));
 
 function endCapture(keep){const C=cap;if(!C)return;cap=null;cancelAnimationFrame(C.raf);C.stream.getTracks().forEach(t=>t.stop());
-  $('find').textContent='Find the chords';$('nowlab').textContent='Now';
-  if(!keep||C.got<20){say(keep?'Not enough was heard. Play more of the video during the listen.':'Stopped.');stage.classList.add('need');render();return}
-  for(let i=0;i<C.T;i++)if(C.n[i]){for(let j=0;j<12;j++){C.c[i*12+j]/=C.n[i];C.b[i*12+j]/=C.n[i]}C.e[i]/=C.n[i]}
-  finish(ytF(C.c,C.b,C.e,C.T,C.dur));
-  let title='';try{title=yp.getVideoData().title||''}catch(e){}
-  srcNote='YouTube: '+(title||vid);$('src').textContent=srcNote;save(vid,title);stage.classList.remove('need');
-  const cov=Math.round(C.got/(C.T-2)*100);
-  say(`Saved. Found ${segs.filter(g=>g.st!==NS).length} chord changes${cov<95?` (heard ${cov}% of the song; gaps show as N.C.)`:''}. Replay any time and the chords follow the video.`)}
+  try{yp.pauseVideo();yp.setPlaybackRate(1);yp.seekTo(0,true)}catch(e){}
+  if(!keep||C.got<20){proc(false);$('play').disabled=false;stage.classList.add('need');render();say(keep?'Not enough sound came through. Try again and keep “Also share tab audio” on.':'Processing cancelled.');return}
+  proc(true,'Working out the chords…',1);
+  setTimeout(()=>{for(let i=0;i<C.T;i++)if(C.n[i]){for(let j=0;j<36;j++){C.c[i*36+j]/=C.n[i];C.b[i*36+j]/=C.n[i]}C.e[i]/=C.n[i]}
+    const fr=finalizeFrames(C.c,C.b,C.T,7);finish(ytF(fr.c,fr.b,C.e,C.T,C.dur));
+    let title='';try{title=yp.getVideoData().title||''}catch(e){}
+    srcNote='YouTube: '+(title||vid);$('src').textContent=srcNote;save(vid,title);proc(false);
+    const cov=Math.round(C.got/(C.T-2)*100);
+    say(`Ready: ${segs.filter(g=>g.st!==NS).length} chord changes${cov<90?` (only ${cov}% of the song came through; gaps show as N.C.)`:''}. Press play and the chords follow the video.`)},30)}
 
 $('ytp').addEventListener('submit',e=>{e.preventDefault();const id=parseId($('yurl').value);if(!id){say('That doesn’t look like a YouTube link. Copy it from the address bar or the Share button.');return}loadVideo(id)});
 $('yt').addEventListener('click',()=>{$('ytp').hidden=false;$('yurl').focus()});
