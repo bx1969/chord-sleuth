@@ -83,6 +83,7 @@ footer p{max-width:72ch;margin:0 0 8px}
 body.drag::after{content:"Drop the song anywhere";position:fixed;inset:12px;border:3px dashed var(--acc);border-radius:20px;display:grid;place-items:center;font:800 40px "Big Shoulders Display",sans-serif;color:var(--acc);background:color-mix(in srgb,var(--bg) 85%,transparent);z-index:9}
 @media(max-width:600px){.grid{grid-template-columns:minmax(0,1fr)}.wheel{max-width:260px}.big{font-size:clamp(72px,24vw,120px)}input[type=range]{width:96px}}
 @media(prefers-reduced-motion:reduce){.n{transition:none}#tl{scroll-behavior:auto}}
+[hidden]{display:none!important}
 .ytp{margin-top:16px;padding:16px;border:1.5px solid var(--line);border-radius:14px;background:var(--card);max-width:860px}
 .lab2{display:block;font-weight:600;font-size:15px;margin-bottom:6px}
 #yurl{flex:1 1 280px;min-height:44px;padding:0 14px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:16px Inter,sans-serif}
@@ -161,7 +162,7 @@ body.drag::after{content:"Drop the song anywhere";position:fixed;inset:12px;bord
 </div></section>
 
 <section class="band" style="padding-top:0"><div class="wrap">
-  <div class="hd"><h2>Chord chart</h2><button class="btn" id="copy" type="button">Copy chart</button></div>
+  <div class="hd"><h2>Chord chart</h2><div class="row"><span id="tabs" class="row" hidden><a class="btn" id="tug" target="_blank" rel="noopener">Tabs: Ultimate Guitar</a><a class="btn" id="tss" target="_blank" rel="noopener">Tabs: Songsterr</a></span><button class="btn" id="copy" type="button">Copy chart</button></div></div>
   <div id="chart"></div>
   <p class="note" id="src"></p>
 </div></section>
@@ -371,7 +372,7 @@ function render(){const tr=$('track'),dur=F?F.dur:(live?live.t:0);
   $('chart').innerHTML=segs.length?segs.map((g,i)=>`<button type="button" class="chip${g.st===NS?' nc':''}" data-i="${i}" style="--h:${hue(g.st)}"><b>${label(g.st)}</b><span>${fmt(g.s)}</span></button>`).join(''):'<div class="empty">No chords yet. Paste a YouTube link, upload a song, or try the demo.</div>';
   $('key').textContent=key?nm()[(key.r+trans)%12]+(key.m?' minor':' major'):'–';
   const tv=trans>6?trans-12:trans;$('tv').textContent=tv>0?'+'+tv:String(tv);
-  $('src').textContent=srcNote;cur=-1;update(P.time())}
+  ($('src').textContent=srcNote,tabLinks());cur=-1;update(P.time())}
 
 function segAt(t){let lo=0,hi=segs.length-1,r=-1;while(lo<=hi){const m=(lo+hi)>>1;if(segs[m].s<=t+1e-3){r=m;lo=m+1}else hi=m-1}return r}
 
@@ -402,6 +403,11 @@ $('copy').addEventListener('click',async()=>{if(!segs.length)return;
   const txt=(srcNote?srcNote+'\n':'')+(key?'Key: '+$('key').textContent+'\n':'')+segs.filter(g=>g.st!==NS).map(g=>fmt(g.s)+'  '+label(g.st)).join('\n');
   try{await navigator.clipboard.writeText(txt);$('copy').textContent='Copied'}catch(e){$('copy').textContent='Copy blocked'}setTimeout(()=>$('copy').textContent='Copy chart',1600)});
 
+// "Find tabs": search the tab sites for the loaded song (title cleaned of video/upload noise)
+function songQuery(){let s=srcNote.replace(/^(YouTube|Song|Demo|Live|Recorded)[^:]*:\s*/,'');
+  s=s.replace(/\.[a-z0-9]{2,4}$/i,'').replace(/[\(\[][^\)\]]*(official|video|audio|lyric|visuali[sz]er|remaster|mix|version|live|hd|4k)[^\)\]]*[\)\]]/gi,'').replace(/\b(official (music )?video|lyrics?|hd|4k)\b/gi,'').replace(/[_|]+/g,' ').replace(/\s+-\s+/,' ').replace(/\s+/g,' ').trim();return s}
+function tabLinks(){const q=songQuery(),ok=q.length>2&&/^(YouTube|Song):/.test(srcNote);$('tabs').hidden=!ok;
+  if(ok){$('tug').href='https://www.ultimate-guitar.com/search.php?search_type=title&value='+encodeURIComponent(q);$('tss').href='https://www.songsterr.com/?pattern='+encodeURIComponent(q)}}
 function finish(nf){F=nf;key=F.key;trans=0;segs=decode(F,$('triads').checked,+$('smooth').value);$('play').disabled=false;render()}
 
 function toAudioMode(){if(mode==='yt'&&yp&&yp.pauseVideo)yp.pauseVideo();mode='audio';stage.classList.remove('yt','need')}
@@ -423,7 +429,7 @@ async function loadBlob(blob,name){stopLive(false);toAudioMode();au.pause();
   try{say('Reading '+name+'…',0);const buf=await AC().decodeAudioData(await blob.arrayBuffer());
     if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(blob);au.src=url;au.currentTime=0;srcNote='';await analyze(buf);return true}
   catch(err){say('Couldn’t read that file. Try an MP3, WAV, M4A or OGG.');return false}}
-const fromFile=f=>{if(f)loadBlob(f,f.name).then(ok=>{if(ok){srcNote='Song: '+f.name;$('src').textContent=srcNote}})};
+const fromFile=f=>{if(f)loadBlob(f,f.name).then(ok=>{if(ok){srcNote='Song: '+f.name;($('src').textContent=srcNote,tabLinks())}})};
 $('file').addEventListener('change',e=>{fromFile(e.target.files[0]);e.target.value=''});
 ['dragenter','dragover'].forEach(t=>document.addEventListener(t,e=>{e.preventDefault();document.body.classList.add('drag')}));
 document.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('drag')});
@@ -442,14 +448,14 @@ async function demo(){const SR=22050,D=2.2,prog=[[[60,64,67],48],[[59,62,67],43]
     ns.forEach(m=>voice(m,'triangle',.11,t0,t0+D-.02));voice(bass,'sawtooth',.09,t0,t0+D-.02);
     [0,1,2,1].forEach((j,i)=>voice(ns[j%ns.length]+12,'sine',.05,t0+.55*i,t0+.55*i+.5))});
   const buf=await oc.startRendering();if(await loadBlob(wav(buf),'the demo')){
-  srcNote='Demo: a synthesized piano-style progression (C, G, Am, F, Dm7, G7, C).';$('src').textContent=srcNote}}
+  srcNote='Demo: a synthesized piano-style progression (C, G, Am, F, Dm7, G7, C).';($('src').textContent=srcNote,tabLinks())}}
 $('demo').addEventListener('click',demo);
 
 // ---------- microphone ----------
 function stopLive(analyse){if(!live)return;const L=live;live=null;cancelAnimationFrame(L.raf);
   $('mic').textContent='Listen with mic';$('nowlab').textContent='Now';
   if(L.rec&&L.rec.state!=='inactive'&&analyse!==false){L.rec.onstop=()=>{L.stream.getTracks().forEach(t=>t.stop());
-      const blob=new Blob(L.chunks,{type:L.rec.mimeType||'audio/webm'});if(blob.size>2000)loadBlob(blob,'the recording').then(ok=>{if(ok){srcNote='Recorded through your microphone.';$('src').textContent=srcNote}});else say('Recording was empty.')};L.rec.stop()}
+      const blob=new Blob(L.chunks,{type:L.rec.mimeType||'audio/webm'});if(blob.size>2000)loadBlob(blob,'the recording').then(ok=>{if(ok){srcNote='Recorded through your microphone.';($('src').textContent=srcNote,tabLinks())}});else say('Recording was empty.')};L.rec.stop()}
   else{if(L.rec&&L.rec.state!=='inactive')L.rec.stop();L.stream.getTracks().forEach(t=>t.stop())}}
 const L12={c:new Float32Array(12),b:new Float32Array(12)};
 function bestOf(ema,emb,low,sc,tot){const tau=tuning(tot);fold(ema,tau,L12.c);fold(emb,tau,L12.b);compress(L12.c);scores(L12.c,L12.b,low,$('triads').checked,sc);let best=0;for(let s=1;s<sc.length;s++)if(sc[s]>sc[best])best=s;return best}
@@ -509,7 +515,7 @@ async function loadVideo(id){if(inFrame){$('ywarn').hidden=false;say('YouTube ca
 
 function prepare(id){if(id!==vid)return;const rec=ls.get(STORE+id);$('play').disabled=false;
   $('find').textContent=rec&&rec.c&&rec.v===10?'Process again':'Find the chords';
-  if(rec&&rec.c&&rec.v===10){finish(makeF(b2f(rec.c),b2f(rec.b),b2f(rec.e),rec.st,rec.dur,rec.beat));srcNote='YouTube: '+(rec.title||id);$('src').textContent=srcNote;stage.classList.remove('need');
+  if(rec&&rec.c&&rec.v===10){finish(makeF(b2f(rec.c),b2f(rec.b),b2f(rec.e),rec.st,rec.dur,rec.beat));srcNote='YouTube: '+(rec.title||id);($('src').textContent=srcNote,tabLinks());stage.classList.remove('need');
     say('Chords loaded from your earlier listen. Press play and they’ll follow the video.')}
   else{stage.classList.add('need');say('New video. Click “Find the chords” to process it.')}}
 
@@ -558,7 +564,7 @@ function endCapture(keep,why){const C=cap;if(!C)return;cap=null;cancelAnimationF
   setTimeout(()=>{for(let i=0;i<C.T;i++)if(C.n[i]){for(let j=0;j<36;j++){C.c[i*36+j]/=C.n[i];C.b[i*36+j]/=C.n[i]}C.e[i]/=C.n[i]}
     finish(buildF(C.c,C.b,C.e,C.T,C.dur,ytFrameT,{o:C.On,hs:OH,t0:0}));
     let title='';try{title=yp.getVideoData().title||''}catch(e){}
-    srcNote='YouTube: '+(title||vid);$('src').textContent=srcNote;save(vid,title);proc(false);$('find').textContent='Process again';
+    srcNote='YouTube: '+(title||vid);($('src').textContent=srcNote,tabLinks());save(vid,title);proc(false);$('find').textContent='Process again';
     const cov=Math.round(C.got/(C.T-2)*100);
     say(`Ready: ${segs.filter(g=>g.st!==NS).length} chord changes${cov<90?` (only ${cov}% of the song came through; gaps show as N.C.)`:''}. Press play and the chords follow the video.`)},30)}
 
