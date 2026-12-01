@@ -97,7 +97,9 @@ body.drag::after{content:"Drop the song anywhere";position:fixed;inset:12px;bord
 .stage.yt .vid{display:block}.stage.yt .wheel{display:none}
 .stage.yt .grid{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
 .stage.yt .big{font-size:clamp(72px,11vw,150px)}
-#findbox{display:none;margin-top:16px}.stage.yt.need #findbox{display:block}
+#findbox{display:none;margin-top:16px}.stage.yt #findbox{display:block}
+.lv{display:flex;align-items:center;gap:10px;justify-content:center;font-size:14px;color:#c9bfdc;margin:-6px 0 18px}.lvb{width:120px;height:6px;border-radius:3px;background:rgba(255,255,255,.15);overflow:hidden}.lvb i{display:block;height:100%;width:0;background:#7ee08a;transition:width .1s}
+#spd{min-height:44px;border-radius:999px;padding:0 14px;border:1.5px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;font:600 15px Inter,sans-serif}#spd option{color:#000}
 .find{font-size:15px;color:#e7def5;max-width:46ch;margin:8px 0 0}
 @media(max-width:600px){.stage.yt .grid{grid-template-columns:minmax(0,1fr)}}
 </style>
@@ -127,15 +129,15 @@ body.drag::after{content:"Drop the song anywhere";position:fixed;inset:12px;bord
 
 <section class="band stage" id="stage"><div class="wrap">
   <div class="grid">
-    <div class="vid"><div id="ytv"></div><div class="proc" id="proc" hidden><div><p id="ptxt">Processing the song…</p><div class="pb"><i id="pbar"></i></div><button class="btn" id="pcancel" type="button">Cancel</button></div></div></div>
+    <div class="vid"><div id="ytv"></div><div class="proc" id="proc" hidden><div><p id="ptxt">Processing the song…</p><div class="pb"><i id="pbar"></i></div><div class="lv"><span>Sound coming in</span><div class="lvb"><i id="plev"></i></div></div><button class="btn" id="pcancel" type="button">Cancel</button></div></div></div>
     <div>
       <div class="lab" id="nowlab">Now</div>
       <div class="big nc" id="chord">–</div>
       <div id="tones"></div>
       <div class="lab" style="margin-top:14px">Next <span id="next"></span></div>
       <div id="findbox">
-        <button class="btn pri" id="find" type="button">Find the chords</button>
-        <p class="find">Click, then choose <b>This tab</b> and keep <b>Also share tab audio</b> on. The song is processed silently at double speed (about half its length), then the chords and playback are ready. Results are saved, so next time it opens instantly.</p>
+        <div class="row"><button class="btn pri" id="find" type="button">Find the chords</button><select id="spd" aria-label="Processing speed"><option value="2">Fast (2× speed)</option><option value="1">Most accurate (1× speed)</option></select></div>
+        <p class="find">Click, then choose <b>This tab</b> and keep <b>Also share tab audio</b> on. The song is processed silently (Fast takes about half the song’s length, Most accurate takes its full length), then the chords and playback are ready. Results are saved; use Process again to redo a song.</p>
       </div>
     </div>
     <div class="wheel"><svg id="wheel" viewBox="-12 -12 324 324" role="img" aria-label="Notes heard right now"></svg></div>
@@ -165,7 +167,7 @@ body.drag::after{content:"Drop the song anywhere";position:fixed;inset:12px;bord
 </div></section>
 
 <footer class="band"><div class="wrap">
-  <p>How it works: the sound is split into short overlapping slices, each slice's spectrum is folded into the 12 notes of the scale, and every slice is matched against major, minor, 7th, maj7, m7, dim and sus chord shapes. The bass notes help pick the root, and a smoothing pass keeps chords from flickering.</p>
+  <p>How it works: the sound is split into short overlapping slices, each slice's spectrum is folded into the 12 notes of the scale, the beat is tracked so each beat gets one chord, and each beat is matched against major, minor, 7th, maj7, m7, dim and sus chord shapes. The lowest bass note helps pick the chord, chords that fit the song's key get a small preference, and a smoothing pass keeps passing notes from creating extra chords.</p>
   <p>YouTube: a web page can't download a video's audio, so processing plays the video silently at double speed and listens to this tab (you approve that once per video). The chords are saved in this browser, so the next time you load that video they're ready instantly.</p>
   <p>It's a good first draft, not a transcription: busy mixes, heavy distortion and songs not tuned to A440 can confuse it. If chords change too often, slide “Fewer changes” right; for simpler guitar chords, tick “Major / minor only”.</p>
 </div></footer>
@@ -173,7 +175,7 @@ body.drag::after{content:"Drop the song anywhere";position:fixed;inset:12px;bord
 <script>
 {
 /*CORE*/
-const O=Object.assign({harm:1,comp:1,W:7,bias:2.5,ms:.75,bass:.1,hi:1}); // tuned on synthetic test songs
+const O=Object.assign({harm:1,comp:1,W:7,bias:2.5,ms:.75,bass:.12,hi:1,bcut:200,bnot:.18,bp0:.02,bp1:.3,kb:.04,beat:1}); // tuned on synthetic test songs
 const SHARP=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 const FLAT=['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
 const Q=[{s:'',iv:[0,4,7],b:0},{s:'m',iv:[0,3,7],b:0},{s:'7',iv:[0,4,7,10],b:-.05},{s:'m7',iv:[0,3,7,10],b:-.05},{s:'maj7',iv:[0,4,7,11],b:-.06},{s:'dim',iv:[0,3,6],b:-.09},{s:'sus4',iv:[0,5,7],b:-.08},{s:'sus2',iv:[0,2,7],b:-.09}];
@@ -183,7 +185,7 @@ const NOTEP=new Float32Array(12);(O.harm?[[0,1],[0,.5],[7,.3],[0,.2],[4,.1]]:[[0
 const TPL=[];
 for(let q=0;q<Q.length;q++)for(let r=0;r<12;r++){const t=new Float32Array(12);
   Q[q].iv.forEach(iv=>{for(let p=0;p<12;p++)t[(r+iv+p)%12]+=NOTEP[p]});
-  let n=0;for(const v of t)n+=v*v;TPL.push({t,n:Math.sqrt(n),q,r})}
+  let n=0;for(const v of t)n+=v*v;TPL.push({t,n:Math.sqrt(n),q,r,tn:new Set(Q[q].iv.map(i=>(r+i)%12))})}
 
 function fft(re,im){const n=re.length;
   for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
@@ -191,14 +193,19 @@ function fft(re,im){const n=re.length;
     for(let i=0;i<n;i+=len){let cr=1,ci=0;for(let k=0;k<h;k++){const p=i+k,q=p+h,tr=re[q]*cr-im[q]*ci,ti=re[q]*ci+im[q]*cr;re[q]=re[p]-tr;im[q]=im[p]-ti;re[p]+=tr;im[p]+=ti;const t=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=t}}}}
 
 // spectrum bins -> 36 bins per octave (thirds of a semitone), so tuning can be measured afterwards
-function makeMap(N,SR){const k=[],pc=[],w=[],bass=[];
-  for(let i=1;i<N/2;i++){const f=i*SR/N;if(f<52||f>2100)continue;const x=3*(69+12*Math.log2(f/440)),r=Math.round(x),c=Math.cos(Math.PI*(x-r));
-    k.push(i);pc.push(((r%36)+36)%36);w.push(c*c*(O.hi&&f>1000?1000/f:1));bass.push(f<260?1:0)}
-  return{k,pc,w,bass}}
+function makeMap(N,SR){const k=[],pc=[],w=[],hz=SR/N;
+  for(let i=1;i<N/2;i++){const f=i*hz;if(f<52||f>2100)continue;const x=3*(69+12*Math.log2(f/440)),r=Math.round(x),c=Math.cos(Math.PI*(x-r));
+    k.push(i);pc.push(((r%36)+36)%36);w.push(c*c*(O.hi&&f>1000?1000/f:1))}
+  return{k,pc,w,hz,bLo:Math.max(1,Math.floor(36/hz)),bHi:Math.ceil(O.bcut/hz)+1}}
+// bass: find spectral peaks below ~150 Hz and measure their exact pitch (parabolic interpolation)
 function chromaFrom(mag,map){const c=new Float32Array(36),b=new Float32Array(36);
-  for(let j=0;j<map.k.length;j++){const v=Math.sqrt(mag(map.k[j]))*map.w[j];c[map.pc[j]]+=v;if(map.bass[j])b[map.pc[j]]+=v}
+  for(let j=0;j<map.k.length;j++)c[map.pc[j]]+=Math.sqrt(mag(map.k[j]))*map.w[j];
+  let m0=mag(map.bLo-1),m1=mag(map.bLo);
+  for(let i=map.bLo;i<map.bHi;i++){const m2=mag(i+1);
+    if(m1>m0&&m1>=m2&&m1>0){const a=Math.log(m0+1e-12),bb=Math.log(m1),g=Math.log(m2+1e-12),den=a-2*bb+g,p=den<0?.5*(a-g)/den:0,f=(i+p)*map.hz;
+      if(f>=38&&f<=O.bcut){const x=3*(69+12*Math.log2(f/440)),r=Math.round(x),cw=Math.cos(Math.PI*(x-r));b[((r%36)+36)%36]+=Math.sqrt(m1)*(.3+.7*cw*cw)}}
+    m0=m1;m1=m2}
   let e=0;for(const v of c)e+=v;return[c,b,e]}
-
 // how far (in semitones) the recording sits from A440
 function tuning(tot36){let x=0,y=0;for(let k=0;k<36;k++){const a=2*Math.PI*k/3;x+=tot36[k]*Math.cos(a);y+=tot36[k]*Math.sin(a)}return Math.atan2(y,x)/(2*Math.PI)}
 function fold(c36,tau,out){for(let p=0;p<12;p++){let s=0;for(let d=-2;d<=2;d++){const k=3*p+d,dl=Math.abs(d/3-tau);if(dl<.67)s+=c36[((k%36)+36)%36]*(1-dl*1.5)}out[p]=Math.max(0,s)}return out}
@@ -210,18 +217,18 @@ function medf(a,T,W){const h=W>>1,o=new Float32Array(a.length),buf=[];
 function finalizeFrames(c36,b36,T,W){const tot=new Float32Array(36);for(let t=0;t<T;t++)for(let k=0;k<36;k++)tot[k]+=c36[t*36+k];
   const tau=tuning(tot),c=new Float32Array(T*12),b=new Float32Array(T*12),tc=new Float32Array(12),tb=new Float32Array(12);
   for(let t=0;t<T;t++){fold(c36.subarray(t*36,t*36+36),tau,tc);fold(b36.subarray(t*36,t*36+36),tau,tb);c.set(O.comp?compress(tc):tc,t*12);b.set(tb,t*12)}
-  W=O.W;return{c:W>1?medf(c,T,W):c,b:W>1?medf(b,T,W):b,tau}}
+  W=W==null?O.W:W;return{c:W>1?medf(c,T,W):c,b:W>1?medf(b,T,W):b,tau}}
 
 function scores(c,b,low,triads,out){let mean=0;for(const v of c)mean+=v/12;
   const x=new Float32Array(12);let nx=0,mb=0;for(let i=0;i<12;i++){x[i]=Math.max(0,c[i]-O.ms*mean);nx+=x[i]*x[i];if(b[i]>mb)mb=b[i]}
-  nx=Math.sqrt(nx)||1;
+  nx=Math.sqrt(nx)||1;let top=-1,bs=0;for(let i=0;i<12;i++)bs+=b[i];if(mb>0&&mb>.25*bs)for(let i=0;i<12;i++)if(b[i]===mb)top=i;
   for(let s=0;s<NS;s++){const T=TPL[s];if(triads&&T.q>1){out[s]=-9;continue}
-    let d=0;for(let i=0;i<12;i++)d+=x[i]*T.t[i];out[s]=d/(nx*T.n)+Q[T.q].b*O.bias+(mb?O.bass*b[T.r]/mb:0)}
+    let d=0;for(let i=0;i<12;i++)d+=x[i]*T.t[i];out[s]=d/(nx*T.n)+Q[T.q].b*O.bias+(mb?O.bass*b[T.r]/mb:0)-(top>=0&&!T.tn.has(top)?O.bnot:0)}
   out[NS]=low?1.2:-.2;return out}
 
-function decode(F,triads,smooth){const T=F.T,S=NS+1,P=.05+smooth*.7,sc=new Float32Array(S);
+function decode(F,triads,smooth){const T=F.T,S=NS+1,P=F.beat?O.bp0+smooth*O.bp1:.05+smooth*.7,sc=new Float32Array(S);
   let dp=new Float32Array(S),nd=new Float32Array(S);const back=new Int16Array(T*S);
-  for(let t=0;t<T;t++){scores(F.c.subarray(t*12,t*12+12),F.b.subarray(t*12,t*12+12),F.e[t]<F.thr,triads,sc);
+  for(let t=0;t<T;t++){scores(F.c.subarray(t*12,t*12+12),F.b.subarray(t*12,t*12+12),F.e[t]<F.thr,triads,sc);if(F.kb)for(let i=0;i<S;i++)sc[i]+=F.kb[i];
     let best=0;for(let s=1;s<S;s++)if(dp[s]>dp[best])best=s;
     for(let s=0;s<S;s++){const sw=dp[best]-P;if(t===0||dp[s]>=sw){nd[s]=dp[s]+sc[s];back[t*S+s]=s}else{nd[s]=sw+sc[s];back[t*S+s]=best}}
     [dp,nd]=[nd,dp]}
@@ -235,10 +242,50 @@ function decode(F,triads,smooth){const T=F.T,S=NS+1,P=.05+smooth*.7,sc=new Float
   segs=[];for(const g of out){const l=segs[segs.length-1];if(l&&l.st===g.st)l.e=g.e;else segs.push(g)}
   return segs}
 
+
+// ---- beat tracking (onset strength -> tempo -> dynamic-programming beat grid, after Ellis 2007) ----
+function onsetFromSignal(x,SR){const N=1024,H=256,T=Math.max(1,Math.floor((x.length-N)/H)+1),re=new Float64Array(N),im=new Float64Array(N),prev=new Float32Array(N/2),o=new Float32Array(T);
+  const win=new Float32Array(N);for(let i=0;i<N;i++)win[i]=.5-.5*Math.cos(2*Math.PI*i/N);
+  for(let t=0;t<T;t++){for(let i=0;i<N;i++){re[i]=(x[t*H+i]||0)*win[i];im[i]=0}fft(re,im);let f=0;
+    for(let k=1;k<N/2;k++){const lm=Math.log(1+100*Math.hypot(re[k],im[k])),d=lm-prev[k];if(d>0)f+=d;prev[k]=lm}o[t]=f}
+  return{o,hs:H/SR,t0:N/2/SR}}
+function beatTrack(o,hs,t0){const T=o.length;if(T*hs<4)return[];
+  const ps=new Float64Array(T+1);for(let t=0;t<T;t++)ps[t+1]=ps[t]+o[t];
+  const w=Math.max(1,Math.round(.5/hs)),on=new Float32Array(T);let sq=0;
+  for(let t=0;t<T;t++){const lo=Math.max(0,t-w),hi=Math.min(T-1,t+w);on[t]=Math.max(0,o[t]-(ps[hi+1]-ps[lo])/(hi-lo+1));sq+=on[t]*on[t]}
+  const sd=Math.sqrt(sq/T)||1;for(let t=0;t<T;t++)on[t]/=sd;
+  let bv=-1,P=0;for(let L=Math.round(.3/hs);L<=Math.round(1.2/hs);L++){let a=0;for(let t=0;t+L<T;t++)a+=on[t]*on[t+L];a/=T-L;
+    const v=a*Math.exp(-.5*(Math.log2(L*hs/.55)/.9)**2);if(v>bv){bv=v;P=L}}
+  if(!P)return[];
+  const sc=new Float32Array(T),bk=new Int32Array(T).fill(-1),A=100;
+  for(let t=0;t<T;t++){let m=0,arg=-1;for(let u=Math.max(0,t-Math.round(2*P));u<=t-Math.round(P/2);u++){const v=sc[u]-A*Math.log((t-u)/P)**2;if(v>m){m=v;arg=u}}sc[t]=on[t]+m;bk[t]=arg}
+  let t=T-1;for(let u=Math.max(0,T-P);u<T;u++)if(sc[u]>sc[t])t=u;
+  const beats=[];while(t>=0){beats.push(t*hs+t0);t=bk[t]}return beats.reverse()}
+// average frame-level chroma over each beat; returns beat-level frames
+function beatSync(c,b,e,T,ftime,beats,dur){const st=[0];for(const x of beats)if(x>st[st.length-1]+.15&&x<dur-.1)st.push(x);
+  const K=st.length,C=new Float32Array(K*12),B=new Float32Array(K*12),E=new Float32Array(K),n=new Uint16Array(K);let k=0;
+  for(let t=0;t<T;t++){const x=ftime(t);while(k+1<K&&x>=st[k+1])k++;n[k]++;for(let j=0;j<12;j++){C[k*12+j]+=c[t*12+j];B[k*12+j]+=b[t*12+j]}E[k]+=e[t]}
+  for(let i=0;i<K;i++){if(n[i]){for(let j=0;j<12;j++){C[i*12+j]/=n[i];B[i*12+j]/=n[i]}E[i]/=n[i]}else if(i){C.copyWithin(i*12,(i-1)*12,i*12);B.copyWithin(i*12,(i-1)*12,i*12);E[i]=E[i-1]}}
+  return{c:C,b:B,e:E,T:K,st}}
+// small bonus for chords whose notes all belong to the song's key
+function keyBonus(key,amt){const kb=new Float32Array(NS+1),sc=key.m?[0,2,3,5,7,8,10,11]:[0,2,4,5,7,9,11],inK=new Set(sc.map(i=>(i+key.r)%12));
+  for(let s=0;s<NS;s++){const T=TPL[s];if(Q[T.q].iv.every(i=>inK.has((T.r+i)%12)))kb[s]=amt}return kb}
+
 const MAJ=[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88],MIN=[6.33,2.68,3.52,5.38,2.6,3.53,2.54,4.75,3.98,2.69,3.34,3.17];
 function corr(a,b){const n=12,ma=a.reduce((x,y)=>x+y)/n,mb=b.reduce((x,y)=>x+y)/n;let s=0,sa=0,sb=0;for(let i=0;i<n;i++){s+=(a[i]-ma)*(b[i]-mb);sa+=(a[i]-ma)**2;sb+=(b[i]-mb)**2}return s/Math.sqrt(sa*sb||1)}
 function findKey(F){const tot=new Float32Array(12);for(let t=0;t<F.T;t++)for(let i=0;i<12;i++)tot[i]+=F.c[t*12+i];
   let best={v:-9};for(let r=0;r<12;r++)for(const[m,P]of[[0,MAJ],[1,MIN]]){const rot=P.map((_,i)=>P[(i-r+12)%12]),v=corr(tot,rot);if(v>best.v)best={v,r,m}}return best}
+
+// final analysis object: per-step chroma plus each step's start time (steps are beats when a beat grid is found)
+function makeF(c,b,e,st,dur,beat){const T=st.length,s=[...e].sort((x,y)=>x-y);
+  const F={c,b,e,T,st:Float64Array.from(st),dur,beat,thr:s[Math.floor(T*.6)]*.08,ft:k=>F.st[k],
+    fi:t=>{let lo=0,hi=T-1,r=0;while(lo<=hi){const m=(lo+hi)>>1;if(F.st[m]<=t){r=m;lo=m+1}else hi=m-1}return r}};
+  F.key=findKey(F);F.kb=O.kb?keyBonus(F.key,O.kb):null;return F}
+function buildF(c36,b36,e,T,dur,ftime,onset){const fr=finalizeFrames(c36,b36,T,1);
+  if(O.beat&&onset){const beats=beatTrack(onset.o,onset.hs,onset.t0);
+    if(beats.length>=8){const bs=beatSync(fr.c,fr.b,e,T,ftime,beats,dur);return makeF(bs.c,bs.b,bs.e,bs.st,dur,true)}}
+  const st=[];for(let t=0;t<T;t++)st.push(t?ftime(t):0);
+  return makeF(O.W>1?medf(fr.c,T,O.W):fr.c,O.W>1?medf(fr.b,T,O.W):fr.b,e,st,dur,false)}
 /*END*/
 
 
@@ -318,7 +365,7 @@ $('copy').addEventListener('click',async()=>{if(!segs.length)return;
   const txt=(srcNote?srcNote+'\n':'')+(key?'Key: '+$('key').textContent+'\n':'')+segs.filter(g=>g.st!==NS).map(g=>fmt(g.s)+'  '+label(g.st)).join('\n');
   try{await navigator.clipboard.writeText(txt);$('copy').textContent='Copied'}catch(e){$('copy').textContent='Copy blocked'}setTimeout(()=>$('copy').textContent='Copy chart',1600)});
 
-function finish(nf){F=nf;key=findKey(F);trans=0;segs=decode(F,$('triads').checked,+$('smooth').value);$('play').disabled=false;render()}
+function finish(nf){F=nf;key=F.key;trans=0;segs=decode(F,$('triads').checked,+$('smooth').value);$('play').disabled=false;render()}
 
 function toAudioMode(){if(mode==='yt'&&yp&&yp.pauseVideo)yp.pauseVideo();mode='audio';stage.classList.remove('yt','need')}
 
@@ -331,10 +378,9 @@ async function analyze(buf){const SR=11025,N=8192,H=1024,len=Math.max(N,Math.cei
   for(let t=0;t<T;t++){const o=t*H;for(let i=0;i<N;i++){re[i]=(x[o+i]||0)*win[i];im[i]=0}fft(re,im);
     const[cc,bb,ee]=chromaFrom(i=>Math.hypot(re[i],im[i]),map);c.set(cc,t*36);b.set(bb,t*36);e[t]=ee;
     if(t%60===0){say('Listening for chords… '+Math.round(t/T*100)+'%',t/T);await new Promise(r=>setTimeout(r))}}
-  say('Working out the chords…',1);await new Promise(r=>setTimeout(r));const fr=finalizeFrames(c,b,T,7);
-  finish(mkF(fr.c,fr.b,e,T,buf.duration,t=>Math.max(0,(t*H+N/2+H)/SR),t=>Math.round((t*SR-N/2)/H)));
+  say('Finding the beat and working out the chords…',1);await new Promise(r=>setTimeout(r));
+  finish(buildF(c,b,e,T,buf.duration,t=>Math.max(0,(t*H+N/2+H)/SR),onsetFromSignal(x,SR)));
   say(`Found ${segs.filter(g=>g.st!==NS).length} chord changes in ${fmt(buf.duration)}. Press play to follow along.`)}
-function mkF(c,b,e,T,dur,ft,fi){const sorted=[...e].sort((a,b)=>a-b);return{c,b,e,T,dur,ft,fi,thr:sorted[Math.floor(T*.6)]*.08}}
 
 async function loadBlob(blob,name){stopLive(false);toAudioMode();au.pause();
   try{say('Reading '+name+'…',0);const buf=await AC().decodeAudioData(await blob.arrayBuffer());
@@ -396,7 +442,7 @@ const HOP=.1,STORE='cf:';
 const f2b=a=>{const u=new Uint8Array(a.buffer,a.byteOffset,a.byteLength);let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode.apply(null,u.subarray(i,i+8192));return btoa(s)};
 const b2f=s=>{const r=atob(s),u=new Uint8Array(r.length);for(let i=0;i<r.length;i++)u[i]=r.charCodeAt(i);return new Float32Array(u.buffer)};
 const ls={get:k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}},del:k=>{try{localStorage.removeItem(k)}catch(e){}}};
-const ytF=(c,b,e,T,dur)=>mkF(c,b,e,T,dur,t=>Math.max(0,t*HOP-HOP/2),t=>Math.round(t/HOP));
+const OH=.05,ytFrameT=t=>Math.max(0,t*HOP-HOP/2);
 
 function parseId(v){v=v.trim();if(/^[\w-]{11}$/.test(v))return v;
   try{const u=new URL(v);if(/(^|\.)youtu\.be$/.test(u.hostname))return u.pathname.slice(1,12);
@@ -407,7 +453,7 @@ function renderSaved(){const idx=ls.get(STORE+'index')||[];
   $('saved').innerHTML=idx.length?idx.map(x=>`<button type="button" data-v="${esc(x.id)}" title="${esc(x.title)}">♪ ${esc(x.title||x.id)}</button>`).join(''):''}
 $('saved').addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(b){$('yurl').value='https://www.youtube.com/watch?v='+b.dataset.v;loadVideo(b.dataset.v)}});
 
-function save(id,title){const rec={v:2,id,title,dur:F.dur,T:F.T,c:f2b(F.c),b:f2b(F.b),e:f2b(F.e)};
+function save(id,title){const rec={v:4,id,title,dur:F.dur,beat:F.beat,st:Array.from(F.st,x=>+x.toFixed(3)),c:f2b(F.c),b:f2b(F.b),e:f2b(F.e)};
   let idx=(ls.get(STORE+'index')||[]).filter(x=>x.id!==id);idx.unshift({id,title});
   while(!ls.set(STORE+id,rec)&&idx.length>1){const old=idx.pop();ls.del(STORE+old.id)}
   ls.set(STORE+'index',idx.slice(0,30));renderSaved()}
@@ -425,7 +471,8 @@ async function loadVideo(id){if(inFrame){$('ywarn').hidden=false;say('YouTube ca
   stage.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth',block:'start'})}
 
 function prepare(id){if(id!==vid)return;const rec=ls.get(STORE+id);$('play').disabled=false;
-  if(rec&&rec.c&&rec.v===2){finish(ytF(b2f(rec.c),b2f(rec.b),b2f(rec.e),rec.T,rec.dur));srcNote='YouTube: '+(rec.title||id);$('src').textContent=srcNote;stage.classList.remove('need');
+  $('find').textContent=rec&&rec.c&&rec.v===4?'Process again':'Find the chords';
+  if(rec&&rec.c&&rec.v===4){finish(makeF(b2f(rec.c),b2f(rec.b),b2f(rec.e),rec.st,rec.dur,rec.beat));srcNote='YouTube: '+(rec.title||id);$('src').textContent=srcNote;stage.classList.remove('need');
     say('Chords loaded from your earlier listen. Press play and they’ll follow the video.')}
   else{stage.classList.add('need');say('New video. Click “Find the chords” to process it (about half the song’s length).')}}
 
@@ -434,39 +481,47 @@ function onYT(e){if(e.data===1&&!cap){setPlayIcon(true);tick()}else setPlayIcon(
 
 const proc=(on,txt,p)=>{$('proc').hidden=!on;if(txt!=null)$('ptxt').textContent=txt;if(p!=null)$('pbar').style.width=(p*100).toFixed(1)+'%'};
 async function startCapture(){if(!yp||!vid||cap)return;
+  const ctx=AC();ctx.resume().catch(()=>{}); // must happen inside the click, before any await
   if(!navigator.mediaDevices||!navigator.mediaDevices.getDisplayMedia){say('This browser can’t process YouTube audio. Use Chrome or Edge on a computer, or upload the song.');return}
   say('In the pop-up choose “This tab”, keep “Also share tab audio” on, then click Share.');let stream;
   try{stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:{suppressLocalAudioPlayback:true},preferCurrentTab:true,selfBrowserSurface:'include',systemAudio:'include'})}
   catch(err){say(err&&err.name==='NotAllowedError'?'Sharing was cancelled. Click “Find the chords” again and pick This tab.':'This browser can’t process YouTube audio. Use Chrome or Edge on a computer.');return}
   if(!stream.getAudioTracks().length){stream.getTracks().forEach(t=>t.stop());say('No sound was shared. Try again and keep “Also share tab audio” on.');return}
-  const ctx=AC();await ctx.resume();const an=ctx.createAnalyser();an.fftSize=16384;an.smoothingTimeConstant=0;
+  try{await ctx.resume()}catch(e){}
+  if(ctx.state!=='running'){stream.getTracks().forEach(t=>t.stop());say('The browser paused the audio engine. Click \u201cFind the chords\u201d once more.');return}
+  const an=ctx.createAnalyser();an.fftSize=16384;an.smoothingTimeConstant=0;
   ctx.createMediaStreamSource(new MediaStream(stream.getAudioTracks())).connect(an);
   const dur=yp.getDuration()||600,T=Math.ceil(dur/HOP)+2;
-  let rate=1;try{rate=Math.max(1,...(yp.getAvailablePlaybackRates()||[1]).filter(r=>r<=2))}catch(e){}
+  let rate=1;const want=+$('spd').value;try{rate=Math.max(1,...(yp.getAvailablePlaybackRates()||[1]).filter(r=>r<=want))}catch(e){}
   cap={stream,an,map:makeMap(an.fftSize,ctx.sampleRate),db:new Float32Array(an.frequencyBinCount),dur,T,rate,
-    c:new Float32Array(T*36),b:new Float32Array(T*36),e:new Float32Array(T),n:new Uint16Array(T),got:0,raf:0,k:0};
+    c:new Float32Array(T*36),b:new Float32Array(T*36),e:new Float32Array(T),n:new Uint16Array(T),got:0,raf:0,k:0,good:0,play0:0,On:new Float32Array(Math.ceil(dur/OH)+2),prev:new Float32Array(an.frequencyBinCount).fill(-200),kmax:Math.min(an.frequencyBinCount-1,Math.floor(5000*an.fftSize/ctx.sampleRate))};
   stream.getTracks().forEach(t=>t.addEventListener('ended',()=>{if(cap&&cap.stream===stream)endCapture(true)}));
   segs=[];F=null;key=null;render();show(null,null);$('play').disabled=true;stage.classList.remove('need');
   proc(true,'Processing the song… 0%',0);say(`Processing at ${rate}× speed, about ${fmt(dur/rate)}. Chords and playback will be ready when it finishes.`);
   yp.setPlaybackRate(rate);yp.seekTo(0,true);yp.playVideo();
   const loop=()=>{if(!cap)return;const C=cap;
-    if(yp.getPlayerState()===1){C.an.getFloatFrequencyData(C.db);const[c,b,e]=chromaFrom(i=>10**(C.db[i]/20),C.map);
-      const t=yp.getCurrentTime(),i=Math.round((t-.25*C.rate)/HOP);
-      if(i>=0&&i<C.T){if(!C.n[i])C.got++;C.n[i]++;for(let j=0;j<36;j++){C.c[i*36+j]+=c[j];C.b[i*36+j]+=b[j]}C.e[i]+=e}
+    if(yp.getPlayerState()===1){C.an.getFloatFrequencyData(C.db);let mx=-1e9,mn=1e9;for(const k of C.map.k){const v=C.db[k];if(v>mx)mx=v;if(v<mn)mn=v}
+      const ok=isFinite(mx)&&mx>-95&&mx-mn>3;$('plev').style.width=(ok?Math.min(100,Math.max(4,(mx+90)*1.4)):0)+'%';
+      if(!C.play0)C.play0=performance.now();if(ok)C.good++;
+      if(!ok&&C.good<5&&performance.now()-C.play0>5000){endCapture(false,'nosound');return}
+      const[c,b,e]=chromaFrom(i=>10**(C.db[i]/20),C.map);
+      const t=yp.getCurrentTime(),i=Math.round((t-.12*C.rate-.05)/HOP);
+      if(ok){let fl=0;for(let k=2;k<C.kmax;k++){const d=C.db[k],df=d-C.prev[k];if(df>0&&C.prev[k]>-150&&isFinite(df))fl+=df;C.prev[k]=isFinite(d)?d:-200}const oi=Math.round((t-.04)/OH);if(oi>=0&&oi<C.On.length)C.On[oi]=Math.max(C.On[oi],fl/C.kmax)}
+      if(ok&&i>=0&&i<C.T){if(!C.n[i])C.got++;C.n[i]++;for(let j=0;j<36;j++){C.c[i*36+j]+=c[j];C.b[i*36+j]+=b[j]}C.e[i]+=e}
       if(++C.k%10===0){const p=Math.min(1,t/C.dur);proc(true,'Processing the song… '+Math.round(p*100)+'%  ('+fmt(Math.max(0,(C.dur-t)/C.rate))+' left)',p);bar.style.display='none'}}
     else if(yp.getPlayerState()===2)yp.playVideo();
     cap.raf=requestAnimationFrame(loop)};loop()}
 $('find').addEventListener('click',startCapture);
 $('pcancel').addEventListener('click',()=>endCapture(false));
 
-function endCapture(keep){const C=cap;if(!C)return;cap=null;cancelAnimationFrame(C.raf);C.stream.getTracks().forEach(t=>t.stop());
+function endCapture(keep,why){const C=cap;if(!C)return;cap=null;cancelAnimationFrame(C.raf);C.stream.getTracks().forEach(t=>t.stop());
   try{yp.pauseVideo();yp.setPlaybackRate(1);yp.seekTo(0,true)}catch(e){}
-  if(!keep||C.got<20){proc(false);$('play').disabled=false;stage.classList.add('need');render();say(keep?'Not enough sound came through. Try again and keep “Also share tab audio” on.':'Processing cancelled.');return}
-  proc(true,'Working out the chords…',1);
+  if(!keep||C.got<20){proc(false);$('play').disabled=false;stage.classList.add('need');render();say(why==='nosound'?'No sound was coming through, so I stopped. Click \u201cFind the chords\u201d again, choose This tab, and make sure \u201cAlso share tab audio\u201d is switched on.':keep?'Not enough sound came through. Try again and keep \u201cAlso share tab audio\u201d on.':'Processing cancelled.');return}
+  proc(true,'Finding the beat and working out the chords…',1);
   setTimeout(()=>{for(let i=0;i<C.T;i++)if(C.n[i]){for(let j=0;j<36;j++){C.c[i*36+j]/=C.n[i];C.b[i*36+j]/=C.n[i]}C.e[i]/=C.n[i]}
-    const fr=finalizeFrames(C.c,C.b,C.T,7);finish(ytF(fr.c,fr.b,C.e,C.T,C.dur));
+    finish(buildF(C.c,C.b,C.e,C.T,C.dur,ytFrameT,{o:C.On,hs:OH,t0:0}));
     let title='';try{title=yp.getVideoData().title||''}catch(e){}
-    srcNote='YouTube: '+(title||vid);$('src').textContent=srcNote;save(vid,title);proc(false);
+    srcNote='YouTube: '+(title||vid);$('src').textContent=srcNote;save(vid,title);proc(false);$('find').textContent='Process again';
     const cov=Math.round(C.got/(C.T-2)*100);
     say(`Ready: ${segs.filter(g=>g.st!==NS).length} chord changes${cov<90?` (only ${cov}% of the song came through; gaps show as N.C.)`:''}. Press play and the chords follow the video.`)},30)}
 
