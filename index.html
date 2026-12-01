@@ -167,7 +167,7 @@ body.drag::after{content:"Drop the song anywhere";position:fixed;inset:12px;bord
 </div></section>
 
 <footer class="band"><div class="wrap">
-  <p>How it works: the sound is split into short overlapping slices, each slice's spectrum is folded into the 12 notes of the scale, the beat is tracked and split into short slices, and each slice is matched against chord shapes. The lowest bass note anchors the chord, chords that fit the song's key get a small preference, and a smoothing pass keeps passing notes from creating extra chords. “Main chords only” shows plain major and minor chords; untick it to see 7ths, sus and other colours.</p>
+  <p>How it works: the sound is split into short overlapping slices, each slice's spectrum is folded into the 12 notes of the scale, the beat is tracked and split into short slices, and each slice is matched against chord shapes. Short drum hits are filtered out and slices with no clear chord show N.C. The lowest bass note anchors the chord, chords the song clearly uses and chords in its key get a preference where the sound is unclear, and a smoothing pass keeps passing notes from creating extra chords. “Main chords only” shows plain major and minor chords; untick it to see 7ths, sus and other colours.</p>
   <p>YouTube: a web page can't download a video's audio, so processing plays the video silently and listens to this tab (you approve that once per video). The chords are saved in this browser, so the next time you load that video they're ready instantly.</p>
   <p>It's a good first draft, not a transcription: busy mixes, heavy distortion and songs not tuned to A440 can confuse it. If chords change too often, slide “Fewer changes” right; untick “Main chords only” to see 7ths and sus chords.</p>
 </div></footer>
@@ -175,7 +175,7 @@ body.drag::after{content:"Drop the song anywhere";position:fixed;inset:12px;bord
 <script>
 {
 /*CORE*/
-const O=Object.assign({harm:1,comp:1,W:7,bias:2.5,ms:.75,bass:.12,hi:1,bcut:200,bnot:.18,bp0:.02,bp1:.3,sub:2,slice:.25,low:.3,hic:1000,kb:.04,beat:1}); // tuned on synthetic test songs
+const O=Object.assign({harm:1,comp:1,W:7,bias:2.5,ms:.75,bass:.12,hi:1,bcut:200,bnot:.18,bp0:.02,bp1:.3,sub:2,slice:.25,low:.3,hic:1000,hp:5,nct:.7,ncs:2,vb:.12,kb:.04,beat:1}); // tuned on synthetic test songs
 const SHARP=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 const FLAT=['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
 const Q=[{s:'',iv:[0,4,7],b:0},{s:'m',iv:[0,3,7],b:0},{s:'7',iv:[0,4,7,10],b:-.05},{s:'m7',iv:[0,3,7,10],b:-.05},{s:'maj7',iv:[0,4,7,11],b:-.06},{s:'dim',iv:[0,3,6],b:-.09},{s:'sus4',iv:[0,5,7],b:-.08},{s:'sus2',iv:[0,2,7],b:-.09}];
@@ -215,8 +215,11 @@ function compress(c){let m=0;for(const v of c)m=Math.max(m,v);if(m>0)for(let i=0
 function medf(a,T,W){const h=W>>1,o=new Float32Array(a.length),buf=[];
   for(let j=0;j<12;j++)for(let t=0;t<T;t++){buf.length=0;for(let u=Math.max(0,t-h);u<=Math.min(T-1,t+h);u++)buf.push(a[u*12+j]);buf.sort((x,y)=>x-y);o[t*12+j]=buf[buf.length>>1]}return o}
 
+function medD(a,T,D,W){const h=W>>1,o=new Float32Array(a.length),buf=new Float32Array(W);
+  for(let j=0;j<D;j++)for(let t=0;t<T;t++){let n=0;for(let u=Math.max(0,t-h);u<=Math.min(T-1,t+h);u++)buf[n++]=a[u*D+j];const v=buf.subarray(0,n).sort();o[t*D+j]=v[n>>1]}return o}
 // 36-bin frames -> tuned, compressed, smoothed 12-bin frames ready for decoding
-function finalizeFrames(c36,b36,T,W){const tot=new Float32Array(36);for(let t=0;t<T;t++)for(let k=0;k<36;k++)tot[k]+=c36[t*36+k];
+function finalizeFrames(c36,b36,T,W){if(O.hp>1){c36=medD(c36,T,36,O.hp);b36=medD(b36,T,36,O.hp)} // drop drum hits: they flash, chords sustain
+const tot=new Float32Array(36);for(let t=0;t<T;t++)for(let k=0;k<36;k++)tot[k]+=c36[t*36+k];
   const tau=tuning(tot),c=new Float32Array(T*12),b=new Float32Array(T*12),tc=new Float32Array(12),tb=new Float32Array(12);
   for(let t=0;t<T;t++){fold(c36.subarray(t*36,t*36+36),tau,tc);fold(b36.subarray(t*36,t*36+36),tau,tb);c.set(O.comp?compress(tc):tc,t*12);b.set(tb,t*12)}
   W=W==null?O.W:W;return{c:W>1?medf(c,T,W):c,b:W>1?medf(b,T,W):b,tau}}
@@ -224,9 +227,10 @@ function finalizeFrames(c36,b36,T,W){const tot=new Float32Array(36);for(let t=0;
 function scores(c,b,low,triads,out){let mean=0;for(const v of c)mean+=v/12;
   const x=new Float32Array(12);let nx=0,mb=0;for(let i=0;i<12;i++){x[i]=Math.max(0,c[i]-O.ms*mean);nx+=x[i]*x[i];if(b[i]>mb)mb=b[i]}
   nx=Math.sqrt(nx)||1;let top=-1,bs=0;for(let i=0;i<12;i++)bs+=b[i];if(mb>0&&mb>.25*bs)for(let i=0;i<12;i++)if(b[i]===mb)top=i;
-  for(let s=0;s<NS;s++){const T=TPL[s];if(triads&&T.q>1){out[s]=-9;continue}
-    let d=0;for(let i=0;i<12;i++)d+=x[i]*T.t[i];out[s]=d/(nx*T.n)+Q[T.q].b*O.bias+(mb?O.bass*b[T.r]/mb:0)-(top>=0&&!T.tn.has(top)?O.bnot:0)}
-  out[NS]=low?1.2:-.2;return out}
+  let mr=0;for(let s=0;s<NS;s++){const T=TPL[s];if(triads&&T.q>1){out[s]=-9;continue}
+    let d=0;for(let i=0;i<12;i++)d+=x[i]*T.t[i];if(d/(nx*T.n)>mr)mr=d/(nx*T.n);out[s]=d/(nx*T.n)+Q[T.q].b*O.bias+(mb?O.bass*b[T.r]/mb:0)-(top>=0&&!T.tn.has(top)?O.bnot:0)}
+  // no clear chord shape (drums only, noise): prefer N.C.
+  out[NS]=low?1.2:(O.nct?mr+O.ncs*(O.nct-mr):-.2);return out}
 
 function decode(F,triads,smooth){const T=F.T,S=NS+1,P=F.beat?O.bp0+smooth*O.bp1:.05+smooth*.7,sc=new Float32Array(S);
   let dp=new Float32Array(S),nd=new Float32Array(S);const back=new Int16Array(T*S);
@@ -285,7 +289,19 @@ function findKey(F){const tot=new Float32Array(12);for(let t=0;t<F.T;t++)for(let
 function makeF(c,b,e,st,dur,beat){const T=st.length,s=[...e].sort((x,y)=>x-y);
   const F={c,b,e,T,st:Float64Array.from(st),dur,beat,thr:s[Math.floor(T*.6)]*.08,ft:k=>F.st[k],
     fi:t=>{let lo=0,hi=T-1,r=0;while(lo<=hi){const m=(lo+hi)>>1;if(F.st[m]<=t){r=m;lo=m+1}else hi=m-1}return r}};
-  F.key=findKey(F);F.kb=O.kb?keyBonus(F.key,O.kb):null;return F}
+  F.key=findKey(F);F.kb=O.kb?keyBonus(F.key,O.kb):null;
+  if(O.vb)songPrior(F);return F}
+// second pass: chords the song clearly uses (bass confirms the root) get a preference where the evidence is unclear,
+// e.g. an intro lick without bass that alone sounds like Em is read as the song's Am
+function songPrior(F){const segs=decode(F,true,.5),cnt=new Float32Array(24);let k=0;
+  for(const g of segs){if(g.st===NS)continue;const T=TPL[g.st],cls=T.r+12*(T.q===1||T.q===3||T.q===5?1:0);
+    while(k<F.T&&F.st[k]<g.s)k++;for(let j=k;j<F.T&&F.st[j]<g.e;j++){const bb=F.b.subarray(j*12,j*12+12);let top=0;for(let i=1;i<12;i++)if(bb[i]>bb[top])top=i;
+      if(bb[top]>0&&top===T.r)cnt[cls]+=(j+1<F.T?F.st[j+1]:F.dur)-F.st[j]}}
+  let mx=0;for(const v of cnt)mx=Math.max(mx,v);if(!mx)return;
+  const kb=F.kb||new Float32Array(NS+1);
+  for(let s=0;s<NS;s++){const T=TPL[s],cls=T.r+12*(T.q===1||T.q===3||T.q===5?1:0);kb[s]+=O.vb*Math.sqrt(cnt[cls]/mx)}
+  F.kb=kb}
+
 function buildF(c36,b36,e,T,dur,ftime,onset){const fr=finalizeFrames(c36,b36,T,1);
   if(O.beat&&onset){const beats=beatTrack(onset.o,onset.hs,onset.t0);
     if(beats.length>=8){const bs=beatSync(fr.c,fr.b,e,T,ftime,beats,dur);return makeF(bs.c,bs.b,bs.e,bs.st,dur,true)}}
@@ -464,7 +480,7 @@ function renderSaved(){const idx=ls.get(STORE+'index')||[];
   $('saved').innerHTML=idx.length?idx.map(x=>`<button type="button" data-v="${esc(x.id)}" title="${esc(x.title)}">♪ ${esc(x.title||x.id)}</button>`).join(''):''}
 $('saved').addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(b){$('yurl').value='https://www.youtube.com/watch?v='+b.dataset.v;loadVideo(b.dataset.v)}});
 
-function save(id,title){const rec={v:6,id,title,dur:F.dur,beat:F.beat,st:Array.from(F.st,x=>+x.toFixed(3)),c:f2b(F.c),b:f2b(F.b),e:f2b(F.e)};
+function save(id,title){const rec={v:7,id,title,dur:F.dur,beat:F.beat,st:Array.from(F.st,x=>+x.toFixed(3)),c:f2b(F.c),b:f2b(F.b),e:f2b(F.e)};
   let idx=(ls.get(STORE+'index')||[]).filter(x=>x.id!==id);idx.unshift({id,title});
   while(!ls.set(STORE+id,rec)&&idx.length>1){const old=idx.pop();ls.del(STORE+old.id)}
   ls.set(STORE+'index',idx.slice(0,30));renderSaved()}
@@ -482,8 +498,8 @@ async function loadVideo(id){if(inFrame){$('ywarn').hidden=false;say('YouTube ca
   stage.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth',block:'start'})}
 
 function prepare(id){if(id!==vid)return;const rec=ls.get(STORE+id);$('play').disabled=false;
-  $('find').textContent=rec&&rec.c&&rec.v===6?'Process again':'Find the chords';
-  if(rec&&rec.c&&rec.v===6){finish(makeF(b2f(rec.c),b2f(rec.b),b2f(rec.e),rec.st,rec.dur,rec.beat));srcNote='YouTube: '+(rec.title||id);$('src').textContent=srcNote;stage.classList.remove('need');
+  $('find').textContent=rec&&rec.c&&rec.v===7?'Process again':'Find the chords';
+  if(rec&&rec.c&&rec.v===7){finish(makeF(b2f(rec.c),b2f(rec.b),b2f(rec.e),rec.st,rec.dur,rec.beat));srcNote='YouTube: '+(rec.title||id);$('src').textContent=srcNote;stage.classList.remove('need');
     say('Chords loaded from your earlier listen. Press play and they’ll follow the video.')}
   else{stage.classList.add('need');say('New video. Click “Find the chords” to process it.')}}
 
