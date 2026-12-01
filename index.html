@@ -150,7 +150,7 @@ body.drag::after{content:"Drop the song anywhere";position:fixed;inset:12px;bord
       <button class="btn sq" id="tdn" type="button" aria-label="Transpose down">−</button>
       <b id="tv">0</b>
       <button class="btn sq" id="tup" type="button" aria-label="Transpose up">+</button></span>
-    <label class="pill"><input type="checkbox" id="triads"> Major / minor only</label>
+    <label class="pill"><input type="checkbox" id="triads" checked> Main chords only</label>
     <label class="pill">Fewer changes <input type="range" id="smooth" min="0" max="1" step="0.05" value="0.5"></label>
   </div>
 </div></section>
@@ -167,15 +167,15 @@ body.drag::after{content:"Drop the song anywhere";position:fixed;inset:12px;bord
 </div></section>
 
 <footer class="band"><div class="wrap">
-  <p>How it works: the sound is split into short overlapping slices, each slice's spectrum is folded into the 12 notes of the scale, the beat is tracked and split into short slices, and each slice is matched against major, minor, 7th, maj7, m7, dim and sus chord shapes. The lowest bass note helps pick the chord, chords that fit the song's key get a small preference, and a smoothing pass keeps passing notes from creating extra chords.</p>
+  <p>How it works: the sound is split into short overlapping slices, each slice's spectrum is folded into the 12 notes of the scale, the beat is tracked and split into short slices, and each slice is matched against chord shapes. The lowest bass note anchors the chord, chords that fit the song's key get a small preference, and a smoothing pass keeps passing notes from creating extra chords. “Main chords only” shows plain major and minor chords; untick it to see 7ths, sus and other colours.</p>
   <p>YouTube: a web page can't download a video's audio, so processing plays the video silently and listens to this tab (you approve that once per video). The chords are saved in this browser, so the next time you load that video they're ready instantly.</p>
-  <p>It's a good first draft, not a transcription: busy mixes, heavy distortion and songs not tuned to A440 can confuse it. If chords change too often, slide “Fewer changes” right; for simpler guitar chords, tick “Major / minor only”.</p>
+  <p>It's a good first draft, not a transcription: busy mixes, heavy distortion and songs not tuned to A440 can confuse it. If chords change too often, slide “Fewer changes” right; untick “Main chords only” to see 7ths and sus chords.</p>
 </div></footer>
 <audio id="au" preload="auto"></audio>
 <script>
 {
 /*CORE*/
-const O=Object.assign({harm:1,comp:1,W:7,bias:2.5,ms:.75,bass:.12,hi:1,bcut:200,bnot:.18,bp0:.02,bp1:.3,sub:2,slice:.25,kb:.04,beat:1}); // tuned on synthetic test songs
+const O=Object.assign({harm:1,comp:1,W:7,bias:2.5,ms:.75,bass:.12,hi:1,bcut:200,bnot:.18,bp0:.02,bp1:.3,sub:2,slice:.25,low:.3,hic:1000,kb:.04,beat:1}); // tuned on synthetic test songs
 const SHARP=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 const FLAT=['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
 const Q=[{s:'',iv:[0,4,7],b:0},{s:'m',iv:[0,3,7],b:0},{s:'7',iv:[0,4,7,10],b:-.05},{s:'m7',iv:[0,3,7,10],b:-.05},{s:'maj7',iv:[0,4,7,11],b:-.06},{s:'dim',iv:[0,3,6],b:-.09},{s:'sus4',iv:[0,5,7],b:-.08},{s:'sus2',iv:[0,2,7],b:-.09}];
@@ -195,16 +195,18 @@ function fft(re,im){const n=re.length;
 // spectrum bins -> 36 bins per octave (thirds of a semitone), so tuning can be measured afterwards
 function makeMap(N,SR){const k=[],pc=[],w=[],hz=SR/N;
   for(let i=1;i<N/2;i++){const f=i*hz;if(f<52||f>2100)continue;const x=3*(69+12*Math.log2(f/440)),r=Math.round(x),c=Math.cos(Math.PI*(x-r));
-    k.push(i);pc.push(((r%36)+36)%36);w.push(c*c*(O.hi&&f>1000?1000/f:1))}
+    k.push(i);pc.push(((r%36)+36)%36);w.push(c*c*(O.hi&&f>O.hic?O.hic/f:1))}
   return{k,pc,w,hz,bLo:Math.max(1,Math.floor(36/hz)),bHi:Math.ceil(O.bcut/hz)+1}}
 // bass: find spectral peaks below ~150 Hz and measure their exact pitch (parabolic interpolation)
 function chromaFrom(mag,map){const c=new Float32Array(36),b=new Float32Array(36);
   for(let j=0;j<map.k.length;j++)c[map.pc[j]]+=Math.sqrt(mag(map.k[j]))*map.w[j];
-  let m0=mag(map.bLo-1),m1=mag(map.bLo);
+  let m0=mag(map.bLo-1),m1=mag(map.bLo);const pk=[];let pmax=0;
   for(let i=map.bLo;i<map.bHi;i++){const m2=mag(i+1);
     if(m1>m0&&m1>=m2&&m1>0){const a=Math.log(m0+1e-12),bb=Math.log(m1),g=Math.log(m2+1e-12),den=a-2*bb+g,p=den<0?.5*(a-g)/den:0,f=(i+p)*map.hz;
-      if(f>=38&&f<=O.bcut){const x=3*(69+12*Math.log2(f/440)),r=Math.round(x),cw=Math.cos(Math.PI*(x-r));b[((r%36)+36)%36]+=Math.sqrt(m1)*(.3+.7*cw*cw)}}
+      if(f>=38&&f<=O.bcut){pk.push([f,m1]);if(m1>pmax)pmax=m1}}
     m0=m1;m1=m2}
+  // the bass note is the LOWEST clear peak, not the loudest one (a power chord's fifth can be louder than its root)
+  for(const[f,m]of pk){if(O.low&&m<O.low*pmax)continue;const x=3*(69+12*Math.log2(f/440)),r=Math.round(x),cw=Math.cos(Math.PI*(x-r));b[((r%36)+36)%36]+=Math.sqrt(m)*(.3+.7*cw*cw);if(O.low)break}
   let e=0;for(const v of c)e+=v;return[c,b,e]}
 // how far (in semitones) the recording sits from A440
 function tuning(tot36){let x=0,y=0;for(let k=0;k<36;k++){const a=2*Math.PI*k/3;x+=tot36[k]*Math.cos(a);y+=tot36[k]*Math.sin(a)}return Math.atan2(y,x)/(2*Math.PI)}
@@ -462,7 +464,7 @@ function renderSaved(){const idx=ls.get(STORE+'index')||[];
   $('saved').innerHTML=idx.length?idx.map(x=>`<button type="button" data-v="${esc(x.id)}" title="${esc(x.title)}">♪ ${esc(x.title||x.id)}</button>`).join(''):''}
 $('saved').addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(b){$('yurl').value='https://www.youtube.com/watch?v='+b.dataset.v;loadVideo(b.dataset.v)}});
 
-function save(id,title){const rec={v:5,id,title,dur:F.dur,beat:F.beat,st:Array.from(F.st,x=>+x.toFixed(3)),c:f2b(F.c),b:f2b(F.b),e:f2b(F.e)};
+function save(id,title){const rec={v:6,id,title,dur:F.dur,beat:F.beat,st:Array.from(F.st,x=>+x.toFixed(3)),c:f2b(F.c),b:f2b(F.b),e:f2b(F.e)};
   let idx=(ls.get(STORE+'index')||[]).filter(x=>x.id!==id);idx.unshift({id,title});
   while(!ls.set(STORE+id,rec)&&idx.length>1){const old=idx.pop();ls.del(STORE+old.id)}
   ls.set(STORE+'index',idx.slice(0,30));renderSaved()}
@@ -480,8 +482,8 @@ async function loadVideo(id){if(inFrame){$('ywarn').hidden=false;say('YouTube ca
   stage.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth',block:'start'})}
 
 function prepare(id){if(id!==vid)return;const rec=ls.get(STORE+id);$('play').disabled=false;
-  $('find').textContent=rec&&rec.c&&rec.v===5?'Process again':'Find the chords';
-  if(rec&&rec.c&&rec.v===5){finish(makeF(b2f(rec.c),b2f(rec.b),b2f(rec.e),rec.st,rec.dur,rec.beat));srcNote='YouTube: '+(rec.title||id);$('src').textContent=srcNote;stage.classList.remove('need');
+  $('find').textContent=rec&&rec.c&&rec.v===6?'Process again':'Find the chords';
+  if(rec&&rec.c&&rec.v===6){finish(makeF(b2f(rec.c),b2f(rec.b),b2f(rec.e),rec.st,rec.dur,rec.beat));srcNote='YouTube: '+(rec.title||id);$('src').textContent=srcNote;stage.classList.remove('need');
     say('Chords loaded from your earlier listen. Press play and they’ll follow the video.')}
   else{stage.classList.add('need');say('New video. Click “Find the chords” to process it.')}}
 
