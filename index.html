@@ -167,7 +167,7 @@ body.drag::after{content:"Drop the song anywhere";position:fixed;inset:12px;bord
 </div></section>
 
 <footer class="band"><div class="wrap">
-  <p>How it works: the sound is split into short overlapping slices, each slice's spectrum is folded into the 12 notes of the scale, the beat is tracked so each beat gets one chord, and each beat is matched against major, minor, 7th, maj7, m7, dim and sus chord shapes. The lowest bass note helps pick the chord, chords that fit the song's key get a small preference, and a smoothing pass keeps passing notes from creating extra chords.</p>
+  <p>How it works: the sound is split into short overlapping slices, each slice's spectrum is folded into the 12 notes of the scale, the beat is tracked and split into short slices, and each slice is matched against major, minor, 7th, maj7, m7, dim and sus chord shapes. The lowest bass note helps pick the chord, chords that fit the song's key get a small preference, and a smoothing pass keeps passing notes from creating extra chords.</p>
   <p>YouTube: a web page can't download a video's audio, so processing plays the video silently and listens to this tab (you approve that once per video). The chords are saved in this browser, so the next time you load that video they're ready instantly.</p>
   <p>It's a good first draft, not a transcription: busy mixes, heavy distortion and songs not tuned to A440 can confuse it. If chords change too often, slide “Fewer changes” right; for simpler guitar chords, tick “Major / minor only”.</p>
 </div></footer>
@@ -175,7 +175,7 @@ body.drag::after{content:"Drop the song anywhere";position:fixed;inset:12px;bord
 <script>
 {
 /*CORE*/
-const O=Object.assign({harm:1,comp:1,W:7,bias:2.5,ms:.75,bass:.12,hi:1,bcut:200,bnot:.18,bp0:.02,bp1:.3,kb:.04,beat:1}); // tuned on synthetic test songs
+const O=Object.assign({harm:1,comp:1,W:7,bias:2.5,ms:.75,bass:.12,hi:1,bcut:200,bnot:.18,bp0:.02,bp1:.3,sub:2,slice:.25,kb:.04,beat:1}); // tuned on synthetic test songs
 const SHARP=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 const FLAT=['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
 const Q=[{s:'',iv:[0,4,7],b:0},{s:'m',iv:[0,3,7],b:0},{s:'7',iv:[0,4,7,10],b:-.05},{s:'m7',iv:[0,3,7,10],b:-.05},{s:'maj7',iv:[0,4,7,11],b:-.06},{s:'dim',iv:[0,3,6],b:-.09},{s:'sus4',iv:[0,5,7],b:-.08},{s:'sus2',iv:[0,2,7],b:-.09}];
@@ -262,7 +262,10 @@ function beatTrack(o,hs,t0){const T=o.length;if(T*hs<4)return[];
   let t=T-1;for(let u=Math.max(0,T-P);u<T;u++)if(sc[u]>sc[t])t=u;
   const beats=[];while(t>=0){beats.push(t*hs+t0);t=bk[t]}return beats.reverse()}
 // average frame-level chroma over each beat; returns beat-level frames
-function beatSync(c,b,e,T,ftime,beats,dur){const st=[0];for(const x of beats)if(x>st[st.length-1]+.15&&x<dur-.1)st.push(x);
+function beatSync(c,b,e,T,ftime,beats,dur){
+  // split every beat into short slices so a slice never straddles two chords (e.g. when the grid locks onto the snare backbeat)
+  const pts=[0,...beats.filter(x=>x>.05&&x<dur-.1),dur],st=[];
+  for(let i=0;i+1<pts.length;i++){const a=pts[i],L=pts[i+1]-a,m=Math.max(O.sub,Math.round(L/O.slice));for(let j=0;j<m;j++)st.push(a+L*j/m)}
   const K=st.length,C=new Float32Array(K*12),B=new Float32Array(K*12),E=new Float32Array(K),n=new Uint16Array(K);let k=0;
   for(let t=0;t<T;t++){const x=ftime(t);while(k+1<K&&x>=st[k+1])k++;n[k]++;for(let j=0;j<12;j++){C[k*12+j]+=c[t*12+j];B[k*12+j]+=b[t*12+j]}E[k]+=e[t]}
   for(let i=0;i<K;i++){if(n[i]){for(let j=0;j<12;j++){C[i*12+j]/=n[i];B[i*12+j]/=n[i]}E[i]/=n[i]}else if(i){C.copyWithin(i*12,(i-1)*12,i*12);B.copyWithin(i*12,(i-1)*12,i*12);E[i]=E[i-1]}}
@@ -459,7 +462,7 @@ function renderSaved(){const idx=ls.get(STORE+'index')||[];
   $('saved').innerHTML=idx.length?idx.map(x=>`<button type="button" data-v="${esc(x.id)}" title="${esc(x.title)}">♪ ${esc(x.title||x.id)}</button>`).join(''):''}
 $('saved').addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(b){$('yurl').value='https://www.youtube.com/watch?v='+b.dataset.v;loadVideo(b.dataset.v)}});
 
-function save(id,title){const rec={v:4,id,title,dur:F.dur,beat:F.beat,st:Array.from(F.st,x=>+x.toFixed(3)),c:f2b(F.c),b:f2b(F.b),e:f2b(F.e)};
+function save(id,title){const rec={v:5,id,title,dur:F.dur,beat:F.beat,st:Array.from(F.st,x=>+x.toFixed(3)),c:f2b(F.c),b:f2b(F.b),e:f2b(F.e)};
   let idx=(ls.get(STORE+'index')||[]).filter(x=>x.id!==id);idx.unshift({id,title});
   while(!ls.set(STORE+id,rec)&&idx.length>1){const old=idx.pop();ls.del(STORE+old.id)}
   ls.set(STORE+'index',idx.slice(0,30));renderSaved()}
@@ -477,8 +480,8 @@ async function loadVideo(id){if(inFrame){$('ywarn').hidden=false;say('YouTube ca
   stage.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth',block:'start'})}
 
 function prepare(id){if(id!==vid)return;const rec=ls.get(STORE+id);$('play').disabled=false;
-  $('find').textContent=rec&&rec.c&&rec.v===4?'Process again':'Find the chords';
-  if(rec&&rec.c&&rec.v===4){finish(makeF(b2f(rec.c),b2f(rec.b),b2f(rec.e),rec.st,rec.dur,rec.beat));srcNote='YouTube: '+(rec.title||id);$('src').textContent=srcNote;stage.classList.remove('need');
+  $('find').textContent=rec&&rec.c&&rec.v===5?'Process again':'Find the chords';
+  if(rec&&rec.c&&rec.v===5){finish(makeF(b2f(rec.c),b2f(rec.b),b2f(rec.e),rec.st,rec.dur,rec.beat));srcNote='YouTube: '+(rec.title||id);$('src').textContent=srcNote;stage.classList.remove('need');
     say('Chords loaded from your earlier listen. Press play and they’ll follow the video.')}
   else{stage.classList.add('need');say('New video. Click “Find the chords” to process it.')}}
 
